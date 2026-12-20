@@ -2959,7 +2959,7 @@ initProgressBars();
   const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent) && !window.MSStream;
   const PWA_DISMISS_KEY = 'univa_pwa_dismiss_at';
   const pwaDismissed = () => {
-    try { return Date.now() - Number(localStorage.getItem(PWA_DISMISS_KEY) || 0) < 7 * 86400_000; } catch { return false; }
+    try { return Date.now() - Number(localStorage.getItem(PWA_DISMISS_KEY) || 0) < 24 * 3600_000; } catch { return false; }
   };
   let deferredPrompt = null;
   let pwaVisible = false;
@@ -2984,15 +2984,17 @@ initProgressBars();
       hidePwaBar(false);
       return;
     }
-    const hint = pwaBar?.dataset.iosHint || installBtn?.dataset.iosHint || 'Tap Share then Add to Home Screen.';
+    const hint = isIos
+      ? (pwaBar?.dataset.iosHint || installBtn?.dataset.iosHint || 'Tap Share ↑ then Add to Home Screen.')
+      : (installBtn?.dataset.genericHint || 'Open your browser menu (⋮) and tap “Install app” or “Add to Home Screen”.');
     if (typeof window.glassToast === 'function') window.glassToast(hint, 'info');
     else alert(hint);
   };
-  if (!isStandalone) {
-    if (isIos) {
-      if (installBtn) installBtn.hidden = false;
-      setTimeout(showPwaBar, 3200);
-    }
+  if (isStandalone) {
+    if (installBtn) installBtn.hidden = true;
+  } else {
+    if (installBtn) installBtn.hidden = false;
+    if (isIos) setTimeout(showPwaBar, 3200);
     window.addEventListener('beforeinstallprompt', (e) => {
       e.preventDefault();
       deferredPrompt = e;
@@ -3016,9 +3018,10 @@ initProgressBars();
     const GN_KEY = 'univa_gn_next';
     let gnTimer = 0;
     const showGuestNudge = () => {
-      if (pwaVisible) { gnTimer = setTimeout(showGuestNudge, 8000); return; }
-      if (document.querySelector('[data-cookie-banner]:not([hidden])')) { gnTimer = setTimeout(showGuestNudge, 10000); return; }
-      if (document.querySelector('.ad-modal:not([hidden])')) { gnTimer = setTimeout(showGuestNudge, 10000); return; }
+      if (pwaVisible) { gnTimer = setTimeout(showGuestNudge, 10_000); return; }
+      if (document.querySelector('.ad-modal:not([hidden])')) { gnTimer = setTimeout(showGuestNudge, 10_000); return; }
+      const hasCookie = !!document.querySelector('[data-cookie-banner]:not([hidden])');
+      guestNudge.classList.toggle('is-lifted', hasCookie);
       guestNudge.hidden = false;
       requestAnimationFrame(() => guestNudge.classList.add('is-on'));
     };

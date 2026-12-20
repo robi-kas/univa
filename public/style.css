@@ -5938,5 +5938,7 @@ img[data-sk].is-loaded { opacity: 1; }
     width: min(calc(100% - 24px), 400px);
     transform: translate(-50%, 22px) scale(.96);
   }
+  .guest-nudge.is-lifted { bottom: calc(188px + env(safe-area-inset-bottom, 0px)); }
   .guest-nudge.is-on { transform: translate(-50%, 0) scale(1); }
 }
+.guest-nudge.is-lifted { bottom: 132px; }
