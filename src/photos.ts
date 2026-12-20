@@ -5,6 +5,7 @@ import { config } from './config.ts';
 import { all, one, run } from './db.ts';
 import { randomId } from './auth.ts';
 import { pool } from './security.ts';
+import { storageDel, storageGet, storagePut } from './supabase.ts';
 
 sharp.cache(false);
 sharp.concurrency(1);
@@ -35,8 +36,12 @@ export async function storePhoto(input: Buffer, trusted = false): Promise<Photo>
       if (info.width < 100 || info.height < 100) throw new BadPhoto();
       const thumb = await portrait(data);
       const id = randomId(22);
-      await writeFile(`${dir}/${id}.webp`, data, { mode: 0o600 });
-      await writeFile(`${dir}/${id}-p.webp`, thumb, { mode: 0o600 });
+      await writeFile(`${dir}/${id}.webp`, data, { mode: 0o600 }).catch(() => {});
+      await writeFile(`${dir}/${id}-p.webp`, thumb, { mode: 0o600 }).catch(() => {});
+      await Promise.all([
+        storagePut('photos', `${id}.webp`, data, 'image/webp'),
+        storagePut('photos', `${id}-p.webp`, thumb, 'image/webp'),
+      ]);
       return { id, width: info.width, height: info.height };
     } catch {
       throw new BadPhoto();
@@ -53,22 +58,45 @@ export async function storeProof(input: Buffer): Promise<string> {
       const { data, info } = await sharp(input, { limitInputPixels: 50_000_000, failOn: 'error', animated: false }).rotate().resize(1600, 2000, { fit: 'inside', withoutEnlargement: true }).webp({ quality: 80 }).toBuffer({ resolveWithObject: true });
       if (info.width < 100 || info.height < 100) throw new BadPhoto();
       const id = randomId(22);
-      await writeFile(`${proofs}/${id}.webp`, data, { mode: 0o600 });
+      await writeFile(`${proofs}/${id}.webp`, data, { mode: 0o600 }).catch(() => {});
+      await storagePut('proofs', `${id}.webp`, data, 'image/webp');
       return id;
     } catch { throw new BadPhoto(); }
   });
 }
-export const readProof = (id: string) => readFile(`${proofs}/${id}.webp`).catch(() => null);
-export const dropProof = async (id: string | null) => { if (id) await unlink(`${proofs}/${id}.webp`).catch(() => {}); };
+export const readProof = async (id: string): Promise<Buffer | null> => {
+  const local = await readFile(`${proofs}/${id}.webp`).catch(() => null);
+  if (local) return local;
+  const remote = await storageGet('proofs', `${id}.webp`);
+  if (remote) await writeFile(`${proofs}/${id}.webp`, remote, { mode: 0o600 }).catch(() => {});
+  return remote;
+};
+export const dropProof = async (id: string | null) => {
+  if (!id) return;
+  await unlink(`${proofs}/${id}.webp`).catch(() => {});
+  await storageDel('proofs', [`${id}.webp`]);
+};
 
 export async function readPhoto(file: string): Promise<Buffer | null> {
   const m = file.match(/^([2-9a-zA-Z]{22})(-p)?\.webp$/);
   if (!m || !(await one('SELECT 1 FROM photos WHERE id = ?', m[1]!))) return null;
-  return readFile(`${dir}/${m[1]}${m[2] ?? ''}.webp`).catch(() => null);
+  const name = `${m[1]}${m[2] ?? ''}.webp`;
+  const local = await readFile(`${dir}/${name}`).catch(() => null);
+  if (local) return local;
+  const remote = await storageGet('photos', name);
+  if (remote) await writeFile(`${dir}/${name}`, remote, { mode: 0o600 }).catch(() => {});
+  return remote;
 }
 
 export async function dropFiles(ids: string[]) {
-  for (const id of ids) for (const s of ['', '-p']) await unlink(`${dir}/${id}${s}.webp`).catch(() => {});
+  const keys: string[] = [];
+  for (const id of ids) {
+    for (const s of ['', '-p']) {
+      await unlink(`${dir}/${id}${s}.webp`).catch(() => {});
+      keys.push(`${id}${s}.webp`);
+    }
+  }
+  await storageDel('photos', keys);
 }
 export const photosOf = (itemId: number) => all<Photo>('SELECT id, width, height FROM photos WHERE item_id = ? ORDER BY pos', itemId);
 export const addPhoto = (itemId: number, p: Photo, pos: number) =>
@@ -89,15 +117,26 @@ export async function storeAvatar(input: Buffer): Promise<string> {
         .webp({ quality: 84 })
         .toBuffer();
       const id = `av-${randomId(18)}`;
-      await writeFile(`${avatarDir}/${id}.webp`, data, { mode: 0o600 });
-      return `${id}.webp`;
+      const name = `${id}.webp`;
+      await writeFile(`${avatarDir}/${name}`, data, { mode: 0o600 }).catch(() => {});
+      await storagePut('avatars', name, data, 'image/webp');
+      return name;
     } catch {
       throw new BadPhoto();
     }
   });
 }
-export const readAvatar = async (file: string): Promise<Buffer | null> =>
-  /^av-[2-9a-zA-Z]{18}\.webp$/.test(file) ? readFile(`${avatarDir}/${file}`).catch(() => null) : null;
+export const readAvatar = async (file: string): Promise<Buffer | null> => {
+  if (!/^av-[2-9a-zA-Z]{18}\.webp$/.test(file)) return null;
+  const local = await readFile(`${avatarDir}/${file}`).catch(() => null);
+  if (local) return local;
+  const remote = await storageGet('avatars', file);
+  if (remote) await writeFile(`${avatarDir}/${file}`, remote, { mode: 0o600 }).catch(() => {});
+  return remote;
+};
 export const dropAvatar = async (file: string | null | undefined) => {
-  if (file && /^av-[2-9a-zA-Z]{18}\.webp$/.test(file)) await unlink(`${avatarDir}/${file}`).catch(() => {});
+  if (file && /^av-[2-9a-zA-Z]{18}\.webp$/.test(file)) {
+    await unlink(`${avatarDir}/${file}`).catch(() => {});
+    await storageDel('avatars', [file]);
+  }
 };

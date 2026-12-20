@@ -75,3 +75,48 @@ export async function supabaseEnsureBucket(id: string, isPublic: boolean): Promi
   if (/already exists|Duplicate/i.test(txt)) return { ok: true, note: 'exists' };
   return { ok: false, note: `${res.status} ${txt.slice(0, 120)}` };
 }
+
+/** Uploads a file to Supabase Storage (upsert=true). Safe for both public and private buckets. */
+export async function storagePut(bucket: string, key: string, data: Buffer, contentType: string): Promise<boolean> {
+  if (!supabaseAdminReady()) return false;
+  const safeKey = key.replace(/^\/+/, '');
+  const res = await fetch(`${config.supabaseUrl}/storage/v1/object/${encodeURIComponent(bucket)}/${safeKey}`, {
+    method: 'POST',
+    headers: {
+      apikey: config.supabaseSecretKey,
+      Authorization: `Bearer ${config.supabaseSecretKey}`,
+      'Content-Type': contentType,
+      'x-upsert': 'true',
+    },
+    body: new Uint8Array(data),
+    signal: AbortSignal.timeout(25_000),
+  }).catch(() => null);
+  return !!res?.ok;
+}
+
+/** Downloads a file from Supabase Storage (works for both public and private buckets via secret key). */
+export async function storageGet(bucket: string, key: string): Promise<Buffer | null> {
+  if (!supabaseAdminReady()) return null;
+  const safeKey = key.replace(/^\/+/, '');
+  const res = await fetch(`${config.supabaseUrl}/storage/v1/object/authenticated/${encodeURIComponent(bucket)}/${safeKey}`, {
+    headers: {
+      apikey: config.supabaseSecretKey,
+      Authorization: `Bearer ${config.supabaseSecretKey}`,
+    },
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  if (!res || !res.ok) return null;
+  return Buffer.from(await res.arrayBuffer());
+}
+
+/** Deletes one or more files from a Supabase Storage bucket. */
+export async function storageDel(bucket: string, keys: string[]): Promise<boolean> {
+  if (!supabaseAdminReady() || !keys.length) return false;
+  const res = await fetch(`${config.supabaseUrl}/storage/v1/object/${encodeURIComponent(bucket)}`, {
+    method: 'DELETE',
+    headers: authHeaders(config.supabaseSecretKey),
+    body: JSON.stringify({ prefixes: keys.map((k) => k.replace(/^\/+/, '')) }),
+    signal: AbortSignal.timeout(15_000),
+  }).catch(() => null);
+  return !!res?.ok;
+}

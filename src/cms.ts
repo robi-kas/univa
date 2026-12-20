@@ -7,6 +7,7 @@ import type { C } from './context.ts';
 import { all, one, run } from './db.ts';
 import { BadPhoto } from './photos.ts';
 import { clientIp, pool } from './security.ts';
+import { storageDel, storageGet, storagePut } from './supabase.ts';
 
 export const brandDir = `${config.dataDir}/brand`;
 mkdirSync(brandDir, { recursive: true, mode: 0o700 });
@@ -52,8 +53,10 @@ export async function storeBrandImage(input: Buffer, kind: 'logo' | 'hero' | 'ca
       const { data, info } = await resized.toBuffer({ resolveWithObject: true });
       if (info.width < 32 || info.height < 24) throw new BadPhoto();
       const id = `${kind}-${randomId(18)}`;
-      await writeFile(`${brandDir}/${id}.webp`, data, { mode: 0o600 });
-      return `${id}.webp`;
+      const name = `${id}.webp`;
+      await writeFile(`${brandDir}/${name}`, data, { mode: 0o600 }).catch(() => {});
+      await storagePut('brand', name, data, 'image/webp');
+      return name;
     } catch {
       throw new BadPhoto();
     }
@@ -69,13 +72,15 @@ export async function storeAdMedia(input: Buffer): Promise<string> {
   if (vExt) {
     if (input.length > MAX_AD_VIDEO_BYTES) throw new BadPhoto();
     const id = `ad-${randomId(18)}.${vExt}`;
-    await writeFile(`${brandDir}/${id}`, input, { mode: 0o600 });
+    await writeFile(`${brandDir}/${id}`, input, { mode: 0o600 }).catch(() => {});
+    await storagePut('brand', id, input, vExt === 'mp4' ? 'video/mp4' : 'video/webm');
     return id;
   }
   if (isGif(input)) {
     if (input.length > MAX_GIF_BYTES) throw new BadPhoto();
     const id = `ad-${randomId(18)}.gif`;
-    await writeFile(`${brandDir}/${id}`, input, { mode: 0o600 });
+    await writeFile(`${brandDir}/${id}`, input, { mode: 0o600 }).catch(() => {});
+    await storagePut('brand', id, input, 'image/gif');
     return id;
   }
   if (!isImage(input) || input.length > config.maxPhotoBytes) throw new BadPhoto();
@@ -88,7 +93,8 @@ export async function storeAdMedia(input: Buffer): Promise<string> {
         .toBuffer({ resolveWithObject: true });
       if (info.width < 32 || info.height < 24) throw new BadPhoto();
       const id = `ad-${randomId(18)}.webp`;
-      await writeFile(`${brandDir}/${id}`, data, { mode: 0o600 });
+      await writeFile(`${brandDir}/${id}`, data, { mode: 0o600 }).catch(() => {});
+      await storagePut('brand', id, data, 'image/webp');
       return id;
     } catch {
       throw new BadPhoto();
@@ -106,8 +112,12 @@ const MIME_OF: Record<string, string> = {
 export async function readBrandMedia(file: string): Promise<{ data: Buffer; contentType: string } | null> {
   if (!BRAND_FILE_RE.test(file)) return null;
   const ext = file.split('.').pop()!.toLowerCase();
-  const data = await readFile(`${brandDir}/${file}`).catch(() => null);
-  return data ? { data, contentType: MIME_OF[ext] ?? 'application/octet-stream' } : null;
+  const contentType = MIME_OF[ext] ?? 'application/octet-stream';
+  const local = await readFile(`${brandDir}/${file}`).catch(() => null);
+  if (local) return { data: local, contentType };
+  const remote = await storageGet('brand', file);
+  if (remote) await writeFile(`${brandDir}/${file}`, remote, { mode: 0o600 }).catch(() => {});
+  return remote ? { data: remote, contentType } : null;
 }
 
 export async function readBrandImage(file: string): Promise<Buffer | null> {
@@ -117,6 +127,7 @@ export async function readBrandImage(file: string): Promise<Buffer | null> {
 export async function dropBrandImage(file: string | null | undefined) {
   if (file && BRAND_FILE_RE.test(file)) {
     await unlink(`${brandDir}/${file}`).catch(() => {});
+    await storageDel('brand', [file]);
   }
 }
 

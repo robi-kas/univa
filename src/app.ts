@@ -33,6 +33,8 @@ app.use(async (c, next) => {
   await next();
 });
 
+app.get('/healthz', (c) => c.json({ ok: true }, 200, { 'Cache-Control': 'no-store' }));
+
 app.get('/photo/:file', async (c) => {
   const data = await readPhoto(c.req.param('file'));
   if (!data) throw new HTTPException(404);

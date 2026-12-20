@@ -1,0 +1,46 @@
+# Render Blueprint for UNIVA (https://render.com/docs/blueprint-spec)
+# Deploy from https://github.com/robi-kas/univa -> Blueprints -> Connect repo.
+# Note: Frankfurt region sits right beside your Supabase eu-central-1 Postgres for fast queries.
+services:
+  - type: web
+    name: univa
+    runtime: docker
+    plan: free
+    region: frankfurt
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 4600
+      - key: TRUST_PROXY
+        value: "1"
+      - key: DB_SSL
+        value: "1"
+      - key: DB_POOL_MAX
+        value: "10"
+      # Set SITE_ORIGIN to your live Render URL (e.g. https://univa.onrender.com)
+      - key: SITE_ORIGIN
+        sync: false
+      # Supabase Postgres Session pooler URL (port 5432)
+      - key: DATABASE_URL
+        sync: false
+      # Non-secret Supabase project values
+      - key: SUPABASE_URL
+        value: https://kuvxghxlgworkyjdhmat.supabase.co
+      - key: SUPABASE_PUBLISHABLE_KEY
+        value: sb_publishable_1N-9u7bRkxRfLSg3oYEacQ_xdGafd5R
+      - key: SUPABASE_JWKS_URL
+        value: https://kuvxghxlgworkyjdhmat.supabase.co/auth/v1/.well-known/jwks.json
+      # Secret key for Supabase Storage (photos, avatars, brand, private proofs)
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      # Optional Telegram bot env vars so bot notifications persist across redeploys
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: TELEGRAM_BOT_NAME
+        sync: false

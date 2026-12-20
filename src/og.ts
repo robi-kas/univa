@@ -4,7 +4,7 @@ import sharp from 'sharp';
 import { CONDITIONS, cat } from './catalog.ts';
 import { config } from './config.ts';
 import { money } from './i18n.ts';
-import { dir as photosDir, photosOf } from './photos.ts';
+import { photosOf, readPhoto } from './photos.ts';
 import { pool } from './security.ts';
 import type { Item } from './shop.ts';
 
@@ -119,7 +119,7 @@ export async function itemOgImage(item: Item): Promise<Buffer | null> {
   const cached = await readFile(cacheFile).catch(() => null);
   if (cached) return cached;
 
-  const photoBuf = await readFile(`${photosDir}/${cover.id}.webp`).catch(() => null);
+  const photoBuf = await readPhoto(`${cover.id}.webp`);
   if (!photoBuf) return null;
 
   return work(async () => {

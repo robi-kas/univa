@@ -16,7 +16,13 @@ const file = `${config.dataDir}/telegram.json`;
 const API = process.env.TELEGRAM_API ?? 'https://api.telegram.org';
 
 export function readLink(): Link | null {
-  try { return JSON.parse(readFileSync(file, 'utf8')) as Link; } catch { return null; }
+  try { return JSON.parse(readFileSync(file, 'utf8')) as Link; } catch { /* fall through to env */ }
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim() || '';
+  const chat = Number(process.env.TELEGRAM_CHAT_ID || 0);
+  if (token && Number.isFinite(chat) && chat !== 0) {
+    return { token, chat, bot: (process.env.TELEGRAM_BOT_NAME ?? '').trim().replace(/^@/, ''), since: Number(process.env.TELEGRAM_SINCE ?? 0) || 0 };
+  }
+  return null;
 }
 export const saveLink = (l: Link) => { rmSync(file, { force: true }); writeFileSync(file, JSON.stringify(l), { mode: 0o600 }); };
 export const dropLink = () => rmSync(file, { force: true });
