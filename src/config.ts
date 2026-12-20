@@ -25,6 +25,10 @@ export const config = {
   secure: origin.startsWith('https://'),
   dataDir,
   databaseUrl: process.env.DATABASE_URL || savedUrl(),
+  supabaseUrl: (process.env.SUPABASE_URL ?? '').replace(/\/$/, ''),
+  supabasePublishableKey: process.env.SUPABASE_PUBLISHABLE_KEY ?? '',
+  supabaseSecretKey: process.env.SUPABASE_SECRET_KEY ?? '',
+  supabaseJwksUrl: process.env.SUPABASE_JWKS_URL ?? '',
   /** Only turn on behind a proxy you run that appends to X-Forwarded-For. */
   trustProxy: process.env.TRUST_PROXY === '1',
   contactEmail: process.env.CONTACT_EMAIL ?? '',

@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { getCookie } from 'hono/cookie';
 import { html } from 'hono/html';
 import { awardCoins, qualifyReferral, recordReferral, rewardConfig } from '../rewards.ts';
+import { supabaseAuthReady, supabaseSendEmailOtp, supabaseSendRecovery, supabaseVerifyOtp } from '../supabase.ts';
 import { checkPassword, endSessions, hashPassword, me, needAccount, phoneNumber, randomId, sha, signIn, signOut, weakPassword } from '../auth.ts';
 import { mergeSaved, readSaved, writeSaved } from '../bag.ts';
 import { config } from '../config.ts';
@@ -98,25 +99,102 @@ account.post('/sign-up', async (c) => {
   return signUpPage(c, next, { name, phone: typed }, e);
 });
 
-/** A lost password: the way back goes to the Telegram chat that the account is connected to. The page says the same whether or not there is one. */
+/** A lost password: sends a one-time link on Telegram (if connected) or a reset email/code via SMTP or Supabase Auth. */
 account.get('/forgot', (c) => {
   const v = view(c), { t, u } = v;
-  return page(c, { title: t('forgot'), path: '/forgot', body: html`<div class="panel"><h1>${t('forgot')}</h1><p>${t('forgotNote')}</p><form method="post" action="${u('/forgot')}" class="stack">${field(v, { name: 'phone', label: t('phone'), type: 'tel', required: true, attrs: 'autocomplete="username" maxlength="20"' })}<button class="btn main">${t('forgotBtn')}</button></form></div>` });
+  return page(c, {
+    title: t('forgot'),
+    path: '/forgot',
+    body: html`<div class="panel"><h1>${t('forgot')}</h1><p>${t('forgotNote')}</p>
+      <form method="post" action="${u('/forgot')}" class="stack">
+        ${field(v, { name: 'phone', label: t('forgotId'), type: 'text', required: true, attrs: 'autocomplete="username" maxlength="120" autocapitalize="none" spellcheck="false"' })}
+        <button class="btn main">${t('forgotBtn')}</button>
+      </form>
+      ${supabaseAuthReady() ? html`<p class="below"><a href="${u('/forgot/code')}">${t('forgotHaveCode')}</a></p>` : ''}
+    </div>`,
+  });
 });
-async function sendReset(phone: string, lang: Lang) {
-  const tg = readLink(), token = randomBytes(32).toString('base64url');
-  if (!tg) return;
-  const who = await one<{ tg_chat: number }>("UPDATE users SET reset_hash = ?, reset_until = ? WHERE phone = ? AND role = 'customer' AND tg_chat IS NOT NULL RETURNING tg_chat", sha(token), Date.now() + 30 * MIN, phone);
-  if (who) await telegram(tg.token, 'sendMessage', { chat_id: who.tg_chat, text: `${say(lang, 'resetText')}\n\n${config.origin}${href(lang, `/reset/${token}`)}`, link_preview_options: { is_disabled: true } });
-}
-account.post('/forgot', async (c) => {
-  const v = view(c), phone = phoneNumber(str(await c.req.formData(), 'phone', 30));
-  limit(`forgot-ip:${clientIp(c)}`, 20, HOUR);
-  if (phone) {
-    limit(`forgot:${sha(phone)}`, 3, HOUR);
-    sendReset(phone, v.lang).catch(() => console.error(new Date().toISOString(), 'a password link was not sent')); // not waited for, so the time says nothing either
+
+async function sendEmailReset(email: string, userId: number, lang: Lang) {
+  const mail = readMail();
+  if (mail) {
+    const token = randomBytes(32).toString('base64url');
+    await run("UPDATE users SET reset_hash = ?, reset_until = ? WHERE id = ? AND role = 'customer'", sha(token), Date.now() + 30 * MIN, userId);
+    const link = `${config.origin}${href(lang, `/reset/${token}`)}`;
+    await sendMail(mail, email, `${config.name} — reset your password`, `${say(lang, 'resetText')}\n\n${link}`, `<p>${say(lang, 'resetText')}</p><p><a href="${link}">${link}</a></p>`).catch(() => {});
+    return;
   }
-  return c.redirect(v.u('/sign-in?ok=forgot'), 303);
+  if (supabaseAuthReady()) {
+    await supabaseSendRecovery(email, `${config.origin}${href(lang, '/forgot/code')}`).catch(() => {});
+  }
+}
+
+async function sendReset(input: string, lang: Lang) {
+  const trimmed = input.trim();
+  const maybeEmail = trimmed.includes('@') ? emailAddress(trimmed) : null;
+  if (maybeEmail) {
+    const u = await one<{ id: number; email: string }>("SELECT id, email FROM users WHERE LOWER(email) = LOWER(?) AND role = 'customer' LIMIT 1", maybeEmail);
+    if (u?.email) await sendEmailReset(u.email, u.id, lang);
+    return;
+  }
+  const phone = phoneNumber(trimmed);
+  if (!phone) return;
+  const tg = readLink(), token = randomBytes(32).toString('base64url');
+  const who = await one<{ id: number; tg_chat: number | null; email: string }>("SELECT id, tg_chat, email FROM users WHERE phone = ? AND role = 'customer' LIMIT 1", phone);
+  if (!who) return;
+  if (tg && who.tg_chat !== null) {
+    await run("UPDATE users SET reset_hash = ?, reset_until = ? WHERE id = ?", sha(token), Date.now() + 30 * MIN, who.id);
+    await telegram(tg.token, 'sendMessage', { chat_id: who.tg_chat, text: `${say(lang, 'resetText')}\n\n${config.origin}${href(lang, `/reset/${token}`)}`, link_preview_options: { is_disabled: true } });
+    return;
+  }
+  if (who.email) await sendEmailReset(who.email, who.id, lang);
+}
+
+account.post('/forgot', async (c) => {
+  const v = view(c), raw = str(await c.req.formData(), 'phone', 130).trim();
+  limit(`forgot-ip:${clientIp(c)}`, 20, HOUR);
+  if (raw) {
+    limit(`forgot:${sha(raw.toLowerCase())}`, 5, HOUR);
+    sendReset(raw, v.lang).catch(() => console.error(new Date().toISOString(), 'a password link was not sent')); // not waited for, so the time says nothing either
+  }
+  const dest = raw.includes('@') && supabaseAuthReady() && !readMail() ? '/forgot/code?ok=forgot' : '/sign-in?ok=forgot';
+  return c.redirect(v.u(dest), 303);
+});
+
+function forgotCodePage(c: C, email = '', error?: string) {
+  const v = view(c), { t, u } = v;
+  c.header('Referrer-Policy', 'same-origin');
+  c.header('Cache-Control', 'no-store');
+  return page(c, {
+    title: t('forgotCodeHead'),
+    path: '/forgot/code',
+    body: html`<div class="panel"><h1>${t('forgotCodeHead')}</h1><p class="soft">${t('forgotCodeNote')}</p>
+      ${error ? html`<p class="alert" role="alert">${t(error as Parameters<typeof t>[0])}</p>` : ''}
+      <form method="post" action="${u('/forgot/code')}" class="stack">
+        ${field(v, { name: 'email', label: t('email'), type: 'email', value: email, required: true, attrs: 'autocomplete="email" maxlength="120"' })}
+        ${field(v, { name: 'code', label: t('resetCodeLbl'), type: 'text', required: true, attrs: 'autocomplete="one-time-code" maxlength="128" spellcheck="false"' })}
+        ${field(v, { name: 'password', label: t('newPassword'), hint: t('passwordHint8'), type: 'password', required: true, attrs: `autocomplete="new-password" minlength="${PW_MIN}" maxlength="200"` })}
+        <button class="btn main">${t('saveChanges')}</button>
+      </form>
+    </div>`,
+  }, error ? 400 : 200);
+}
+account.get('/forgot/code', (c) => forgotCodePage(c, c.req.query('email') ?? ''));
+account.post('/forgot/code', async (c) => {
+  const v = view(c), f = await c.req.formData();
+  limit(`forgot-code:${clientIp(c)}`, 15, HOUR);
+  const rawEmail = str(f, 'email', 130).trim(), email = emailAddress(rawEmail);
+  const code = str(f, 'code', 130).trim(), pw = str(f, 'password', 201);
+  if (!email || !code) return forgotCodePage(c, rawEmail, 'ok_oldlink');
+  const who = await one<{ id: number; name: string; phone: string }>("SELECT id, name, phone FROM users WHERE LOWER(email) = LOWER(?) AND role = 'customer' LIMIT 1", email);
+  if (!who) return forgotCodePage(c, rawEmail, 'ok_oldlink');
+  if (weakPassword(pw, [who.name, who.phone.slice(4)], PW_MIN)) return forgotCodePage(c, rawEmail, 'errPassword8');
+  const check = await supabaseVerifyOtp(email, code, 'recovery');
+  if (!check.ok) return forgotCodePage(c, rawEmail, 'ok_oldlink');
+  await run('UPDATE users SET password = ?, email_verified_at = CASE WHEN email_verified_at = 0 THEN ? ELSE email_verified_at END, reset_hash = NULL, reset_until = 0 WHERE id = ?', await hashPassword(pw), Date.now(), who.id);
+  await endSessions(who.id);
+  clearLimit(`login:${sha(who.phone)}`);
+  return c.redirect(v.u('/sign-in?ok=password'), 303);
 });
 const resetUser = (token: string) => one<{ id: number; name: string; phone: string }>("SELECT id, name, phone FROM users WHERE reset_hash = ? AND reset_until > ? AND role = 'customer'", sha(token), Date.now());
 function resetPage(c: C, token: string, error?: string) {
@@ -212,22 +290,39 @@ account.get('/welcome/done', (c) => {
   });
 });
 
-/** Free 6-digit Email OTP verification via configured Gmail SMTP. */
+/** Free Email OTP verification via Gmail SMTP or Supabase Auth. */
 account.post('/account/verify/email', async (c) => {
   const v = view(c), who = me(c), mail = readMail();
-  if (!mail || !who.email) return c.redirect(v.u('/account'), 303);
+  if (!who.email || (!mail && !supabaseAuthReady())) return c.redirect(v.u('/account'), 303);
   limit(`ver-email:${who.id}`, 5, HOUR);
-  const code = String(Math.floor(100000 + Math.random() * 900000));
-  await run("UPDATE users SET verify_hash = ?, verify_until = ?, verify_kind = 'email' WHERE id = ?", sha(code), Date.now() + 10 * MIN, who.id);
-  await sendMail(mail, who.email, `${config.name} verification code: ${code}`, `Your ${config.name} verification code is ${code}. It expires in 10 minutes.`, `<p>Your <b>${config.name}</b> verification code is:</p><h1>${code}</h1><p>Expires in 10 minutes.</p>`).catch(() => {});
-  return c.redirect(v.u('/account?ok=codesent'), 303);
+  if (mail) {
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    await run("UPDATE users SET verify_hash = ?, verify_until = ?, verify_kind = 'email' WHERE id = ?", sha(code), Date.now() + 10 * MIN, who.id);
+    await sendMail(mail, who.email, `${config.name} verification code: ${code}`, `Your ${config.name} verification code is ${code}. It expires in 10 minutes.`, `<p>Your <b>${config.name}</b> verification code is:</p><h1>${code}</h1><p>Expires in 10 minutes.</p>`).catch(() => {});
+    return c.redirect(v.u('/account?ok=codesent'), 303);
+  }
+  const ok = await supabaseSendEmailOtp(who.email, `${config.origin}${v.u('/account')}`).catch(() => false);
+  if (ok) await run("UPDATE users SET verify_hash = NULL, verify_until = ?, verify_kind = 'supabase_email' WHERE id = ?", Date.now() + 30 * MIN, who.id);
+  return c.redirect(v.u(`/account?ok=${ok ? 'codesent' : 'codefail'}`), 303);
 });
 account.post('/account/verify/email/check', async (c) => {
-  const v = view(c), who = me(c), code = str(await c.req.formData(), 'code', 10).replace(/\D/g, '');
+  const v = view(c), who = me(c), code = str(await c.req.formData(), 'code', 130).trim();
   limit(`ver-check:${who.id}`, 10, 15 * MIN);
-  const hit = code.length === 6 ? await one<{ id: number }>("UPDATE users SET email_verified_at = ?, verify_hash = NULL, verify_until = 0, verify_kind = '' WHERE id = ? AND verify_kind = 'email' AND verify_hash = ? AND verify_until > ? RETURNING id", Date.now(), who.id, sha(code), Date.now()) : undefined;
-  if (hit) await qualifyReferral(hit.id).catch(() => {});
-  return c.redirect(v.u(`/account?ok=${hit ? 'verified' : 'badcode'}`), 303);
+  const state = await one<{ verify_kind: string; verify_until: number }>('SELECT verify_kind, verify_until FROM users WHERE id = ?', who.id);
+  let verified = false;
+  if (state?.verify_kind === 'supabase_email' && who.email && state.verify_until > Date.now() && supabaseAuthReady()) {
+    const res = await supabaseVerifyOtp(who.email, code, 'email');
+    if (res.ok) {
+      await run("UPDATE users SET email_verified_at = ?, verify_hash = NULL, verify_until = 0, verify_kind = '' WHERE id = ?", Date.now(), who.id);
+      verified = true;
+    }
+  } else {
+    const digits = code.replace(/\D/g, '');
+    const hit = digits.length === 6 ? await one<{ id: number }>("UPDATE users SET email_verified_at = ?, verify_hash = NULL, verify_until = 0, verify_kind = '' WHERE id = ? AND verify_kind = 'email' AND verify_hash = ? AND verify_until > ? RETURNING id", Date.now(), who.id, sha(digits), Date.now()) : undefined;
+    verified = !!hit;
+  }
+  if (verified) await qualifyReferral(who.id).catch(() => {});
+  return c.redirect(v.u(`/account?ok=${verified ? 'verified' : 'badcode'}`), 303);
 });
 
 /** A username or a link to it. Only these characters, because the shop opens a link made from it. */
@@ -420,9 +515,9 @@ async function profilePage(c: C, val?: { name: string; email: string }, e: Recor
       <ul class="acct-comp-list">${checks.map((ch) => html`<li class="${ch.done ? 'is-done' : ''}">${icon(ch.done ? 'check' : 'plus')}${ch.done || !ch.to ? html`<span>${ch.label}</span>` : html`<a href="${ch.to}">${ch.label}</a>`}</li>`)}</ul>
     </div>
     ${await tgBox(v, who)}
-    ${who.email && !who.email_verified_at && readMail() ? html`<div class="notice verify-box">
+    ${who.email && !who.email_verified_at && (readMail() || supabaseAuthReady()) ? html`<div class="notice verify-box">
       <form method="post" action="${u('/account/verify/email')}" class="acts"><button class="btn">${t('verEmailBtn')}</button><small class="soft">${who.email}</small></form>
-      <form method="post" action="${u('/account/verify/email/check')}" class="acts verify-code-row"><input type="text" name="code" inputmode="numeric" maxlength="6" placeholder="123456" required aria-label="${t('verCodeLbl')}"><button class="btn main">${t('verCodeBtn')}</button></form>
+      <form method="post" action="${u('/account/verify/email/check')}" class="acts verify-code-row"><input type="text" name="code" inputmode="numeric" maxlength="128" placeholder="123456" required aria-label="${t('verCodeLbl')}"><button class="btn main">${t('verCodeBtn')}</button></form>
     </div>` : ''}
     <div class="acct-avatar-editor">
       <div class="acct-av-prev">${who.avatar ? html`<img src="/avatar/${who.avatar}" width="64" height="64" alt="${who.name}">` : html`<span class="acct-avatar">${initialsOf(who.name)}</span>`}</div>
