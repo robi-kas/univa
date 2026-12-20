@@ -67,14 +67,32 @@ const tabs = (c: C, on: string) => {
     <a class="adm-mobile-title" href="${u(activeItem?.p ?? '/owner/dashboard')}">${activeItem ? t(activeItem.k) : t('shopPanel')}</a>
     ${due ? html`<a class="adm-mobile-badge" href="${u('/owner')}">${due}</a>` : html`<span class="adm-mobile-spacer"></span>`}
   </div>
+  <header class="adm-topbar" aria-label="${t('shopPanel')}">
+    <div class="adm-topbar-l">
+      <button type="button" class="adm-top-icon" aria-label="${t('adminToggleSide')}" data-adm-collapse>${icon('panelLeft')}</button>
+      <span class="adm-top-sep" aria-hidden="true"></span>
+      <nav class="adm-crumb" aria-label="Breadcrumb">
+        <a href="${u('/owner/dashboard')}">UNIVA</a>
+        <span class="adm-crumb-slash" aria-hidden="true">/</span>
+        <span aria-current="page">${activeItem ? t(activeItem.k) : t('shopPanel')}</span>
+      </nav>
+    </div>
+    <div class="adm-topbar-r">
+      <a class="adm-top-pill" href="${u('/owner')}">${icon('search')}<span>${t('orders')}</span>${due ? html`<b class="adm-top-count">${due}</b>` : ''}</a>
+      <a class="adm-top-store" href="${u('/')}" target="_blank" rel="noopener noreferrer">${icon('store')}<span>Live store</span></a>
+      <button type="button" class="adm-top-icon" data-theme-toggle aria-label="${t('themeLabel')}"><span class="ico-moon">${icon('moon')}</span><span class="ico-sun">${icon('sun')}</span></button>
+      <a class="adm-top-user" href="${u('/account')}" title="${who?.name ?? 'Admin'}">
+        ${who?.avatar ? html`<img src="/avatar/${who.avatar}" width="26" height="26" alt="">` : html`<span class="adm-top-av">${init}</span>`}
+      </a>
+    </div>
+  </header>
   <div class="adm-backdrop" data-adm-close></div>
   <aside class="adm-side" aria-label="${t('shopPanel')}" data-adm-side>
     <div class="adm-side-head">
       <a class="adm-brand" href="${u('/owner/dashboard')}">
-        <span class="adm-brand-mark">U</span>
-        <span class="adm-brand-txt"><b>UNIVA</b><small>Admin Pro</small></span>
+        <span class="adm-brand-mark"><img src="/icon-192.png" width="28" height="28" alt=""></span>
+        <span class="adm-brand-txt"><b>UNIVA</b><small>Dashboard</small></span>
       </a>
-      <button type="button" class="adm-collapse-btn" aria-label="${t('adminToggleSide')}" data-adm-collapse>${icon('panelLeft')}</button>
       <button type="button" class="adm-close-btn" aria-label="${t('adminToggleSide')}" data-adm-close>${icon('x')}</button>
     </div>
     <nav class="adm-nav">
