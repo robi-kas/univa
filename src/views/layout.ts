@@ -277,7 +277,7 @@ ${(() => {
         <a class="gm-item" role="menuitem" href="${u('/ordering')}" ${p.path === '/ordering' ? 'aria-current=page' : ''}>${icon('box')}<span>${t('howTo')}</span></a>
         <a class="gm-item" role="menuitem" href="${u('/faq')}" ${p.path === '/faq' ? 'aria-current=page' : ''}>${icon('chat')}<span>${t('faq')}</span></a>
         ${user ? html`<div class="gm-sep" role="separator"></div><a class="gm-item" role="menuitem" href="${u('/owner')}">${icon('check')}<span>${t('orders')}</span>${c.get('newOrders') ? html`<b class="dot">${c.get('newOrders')}</b>` : ''}</a>` : ''}
-        <button type="button" class="gm-item gm-install" role="menuitem" hidden data-pwa-install data-ios-hint="${t('pwaIosHint')}">${icon('phone')}<span>${t('pwaInstall')}</span></button>
+        <button type="button" class="gm-item gm-install" role="menuitem" hidden data-pwa-install data-ios-hint="${t('pwaIosHint')}"><img class="gm-app-ico" src="/icon-192.png" width="20" height="20" alt=""><span>${t('pwaInstall')}</span><span class="gm-app-pill">${icon('arrow')}</span></button>
         <div class="gm-sep" role="separator"></div>
         <div class="gm-theme" role="none">
           <button type="button" class="gm-theme-ico" data-set-theme="dark" aria-label="${t('themeDark')}">${icon('moon')}</button>
