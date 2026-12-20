@@ -28,7 +28,8 @@ export const headers: MiddlewareHandler<Env> = async (c, next) => {
   if (!h.has('Referrer-Policy')) h.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   h.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   h.set('Cross-Origin-Opener-Policy', 'same-origin');
-  h.set('Cross-Origin-Resource-Policy', 'same-origin');
+  const isPublicMedia = /^\/(?:og\.png|og\/|photo\/|brand\/|avatar\/|icon)/.test(c.req.path);
+  h.set('Cross-Origin-Resource-Policy', isPublicMedia ? 'cross-origin' : 'same-origin');
   if (config.secure) h.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
 };
 
