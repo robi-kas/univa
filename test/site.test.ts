@@ -1,0 +1,596 @@
+/** Runs the real server on a throwaway database and attacks it. */
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { createServer as createNet } from 'node:net';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { after, before, test } from 'node:test';
+import sharp from 'sharp';
+import { spareDb } from './db.ts';
+
+const PORT = 4699, ORIGIN = `http://localhost:${PORT}`, dir = mkdtempSync(`${tmpdir()}/medeb-test-`);
+let server: ChildProcess, nextIp = 1;
+const spare = await spareDb();
+process.env.DATA_DIR = dir; process.env.DATABASE_URL = spare.url; // before the imports below, which open the database
+const { hashPassword, randomId, sha } = await import('../src/auth.ts');
+const { all, db, one, run } = await import('../src/db.ts');
+const PW = 'korean-teff-71-lamp';
+type Opt = { body?: Record<string, string | Blob | Blob[]>; cookie?: string; ip?: string; headers?: Record<string, string>; multipart?: boolean };
+
+async function http(method: string, path: string, o: Opt = {}) {
+  let body: FormData | URLSearchParams | undefined;
+  if (o.body) {
+    body = o.multipart ? new FormData() : new URLSearchParams();
+    for (const [k, v] of Object.entries(o.body)) for (const x of Array.isArray(v) ? v : [v]) (body as FormData).append(k, x as string);
+  }
+  const r = await fetch(ORIGIN + path, { method, body, redirect: 'manual', headers: { ...(method === 'GET' ? {} : { origin: ORIGIN }), 'x-forwarded-for': o.ip ?? `10.9.${nextIp >> 8}.${nextIp++ & 255}`, ...(o.cookie ? { cookie: o.cookie } : {}), ...o.headers } });
+  return { status: r.status, headers: r.headers, loc: r.headers.get('location') ?? '', text: await r.text() };
+}
+const get = (p: string, o?: Opt) => http('GET', p, o), post = (p: string, o?: Opt) => http('POST', p, { body: {}, ...o });
+const sid = (r: { headers: Headers }) => r.headers.getSetCookie().filter((c) => !/Max-Age=0/i.test(c)).map((c) => c.split(';')[0]).join('; ');
+type Row = Record<string, number | string | null>;
+const row = async (sql: string, ...p: (string | number)[]) => (await one<Row>(sql, ...p)) as Row;
+async function staff(phone: string) {
+  await run("INSERT INTO users (role, name, phone, password, created_at) VALUES ('staff',?,?,?,?)", 'Owner', `+251${phone.slice(1)}`, await hashPassword(PW), Date.now());
+  return sid(await post('/sign-in', { body: { id: phone, password: PW } }));
+}
+const photo = () => sharp({ create: { width: 300, height: 200, channels: 3, background: '#a33' } }).withExif({ IFD0: { Copyright: 'SECRETMARK' }, IFD3: { GPSLatitude: '9/1 1/1 0/1' } }).jpeg().toBuffer();
+const blob = async () => new Blob([new Uint8Array(await photo())]);
+const draft = { category: 'shoes', title: 'Blue canvas shoes', description: 'Worn twice.', price: '900', condition: 'used', s0: '2', s3: '1' };
+async function add(over: Record<string, string> = {}) {
+  const r = await post('/owner/items/new', { cookie: boss, multipart: true, body: { ...draft, ...over, photos: await blob() } });
+  assert.equal(r.loc, '/owner/items?ok=changed', r.text.slice(0, 500));
+  return (await row('SELECT * FROM items ORDER BY id DESC LIMIT 1')) as { id: number; pid: string; title: string };
+}
+const left = async (id: number, size = '35') => (await row('SELECT qty FROM stock WHERE item_id = ? AND size = ?', id, size))?.qty;
+let nextPhone = 12000000, buyerCookie = '';
+/** A customer who has done both steps of signing up, put straight into the database. The forms themselves have their own tests. */
+async function buyer(over: Record<string, string> = {}) {
+  const contact = over.contact ?? 'telegram', reach = over.reach ?? 'selam_t', token = randomId(40), now = Date.now();
+  const { id } = (await one<{ id: number }>('INSERT INTO users (name, phone, password, contact, reach, email, created_at) VALUES (?,?,?,?,?,?,?) RETURNING id', over.name ?? 'Selam', `+251${(over.phone ?? `09${nextPhone++}`).slice(1)}`, 'none', contact, contact === 'whatsapp' ? `+251${reach.replace(/\s/g, '').slice(1)}` : reach, over.email ?? '', now))!;
+  await run('INSERT INTO sessions VALUES (?,?,?,?)', sha(token), id, now, now + 3_600_000);
+  return `sid=${token}`;
+}
+const order = async (bag: string, total: number, over: Record<string, string> = {}, ip?: string, who?: string) => {
+  buyerCookie = who ?? (await buyer(over));
+  return post('/order', { cookie: `${buyerCookie}; bag=${bag}`, ip, body: { method: 'pickup', address: '', note: '', key: randomId(22), total: String(total), ...over } });
+};
+const move = (pid: string, from: string, to: string, cookie = boss) => post(`/owner/orders/${pid}`, { cookie, body: { from, to } });
+const lastOrder = async () => (await row('SELECT * FROM orders ORDER BY id DESC LIMIT 1')) as Row & { pid: string };
+
+let boss = '';
+// Stands in for Telegram.
+const told: { url: string; body: string }[] = [];
+let tgStatus = 200, chats: unknown[] = [];
+const tg = createServer((q, r) => { let b = ''; q.on('data', (d) => (b += d)).on('end', () => {
+  if (q.url!.endsWith('/getUpdates')) return r.end(JSON.stringify({ ok: true, result: chats.splice(0) }));
+  told.push({ url: q.url!, body: b });
+  r.writeHead(tgStatus, { 'content-type': 'application/json' }).end(JSON.stringify(tgStatus === 200 ? { ok: true, result: {} } : { ok: false, description: 'busy', parameters: { retry_after: 1 } }));
+}); });
+// Stands in for telebirr: a real receipt page with the details changed. A number that is not listed gets telebirr's own "not correct" page.
+type Paper = { birr?: string; to?: string; account?: string; at?: number; status?: string; ref?: string; http?: number };
+const papers = new Map<string, Paper>(), asked: string[] = [], page1 = readFileSync('test/fixtures/telebirr-receipt.html', 'utf8'), page0 = readFileSync('test/fixtures/telebirr-not-found.html', 'utf8');
+const stamp = (ms: number) => { const d = new Date(ms + 3 * 3_600_000).toISOString(); return `${d.slice(8, 10)}-${d.slice(5, 7)}-${d.slice(0, 4)} ${d.slice(11, 19)}`; };
+const paper = (ref: string, p: Paper) => page1.replaceAll('CFA1BC2D3E', p.ref ?? ref).replace('20-09-2026 07:44:22', stamp(p.at ?? Date.now())).replace(/\b150(\s*)Birr/, `${p.birr ?? '900'} Birr`).replace('>Completed<', `>${p.status ?? 'Completed'}<`)
+  .replace('Commercial Bank of Ethiopia', p.to ?? 'Medeb Shop PLC').replace(/>(\s*)0003(\s*)</, `>${p.account ?? '2519****3333'}<`).replace(/Bank account number/, 'Something else');
+const telebirr = createServer((q, r) => { const ref = q.url!.split('/').pop()!, p = papers.get(ref); asked.push(ref); r.writeHead(p?.http ?? 200, { 'content-type': 'text/html' }).end(p ? paper(ref, p) : page0); });
+// Stands in for WhatsApp.
+const wrote: { auth: string; url: string; body: { to: string; template: { name: string; components: { parameters: { text: string }[] }[] } } }[] = [];
+let waAnswer: [number, object] = [200, { messages: [{ id: 'x' }] }];
+const wa = createServer((q, r) => { let b = ''; q.on('data', (d) => (b += d)).on('end', () => { wrote.push({ auth: q.headers.authorization!, url: q.url!, body: JSON.parse(b) }); r.writeHead(waAnswer[0], { 'content-type': 'application/json' }).end(JSON.stringify(waAnswer[1])); }); });
+// Stands in for a mail server.
+const mails: { to: string; data: string }[] = []; let refuse = false;
+const post25 = createNet((s) => {
+  let data = '', to = '', inData = false, buf = ''; s.on('error', () => {}); s.write('220 test\r\n');
+  s.on('data', (d) => { buf += d; for (let i; (i = buf.indexOf('\r\n')) >= 0;) {
+    const l = buf.slice(0, i); buf = buf.slice(i + 2);
+    if (inData) { if (l === '.') { inData = false; mails.push({ to, data }); data = ''; s.write('250 ok\r\n'); } else data += l + '\n'; continue; }
+    if (/^EHLO/.test(l)) s.write('250-test\r\n250 AUTH PLAIN\r\n'); else if (/^AUTH/.test(l)) s.write('235 ok\r\n');
+    else if (/^RCPT/.test(l)) { to = l.match(/<(.*)>/)![1]!; s.write(refuse ? '550 no such person\r\n' : '250 ok\r\n'); }
+    else if (l === 'DATA') { inData = true; s.write('354 go\r\n'); } else if (l === 'QUIT') s.end('221 bye\r\n'); else s.write('250 ok\r\n');
+  } });
+});
+const body = (m: { data: string }) => m.data.split(/\n--[^\n]+\n/).slice(1, 3).map((p) => { const [h, ...b] = p.split('\n\n'), x = b.join('\n\n'); return /base64/i.test(h!) ? Buffer.from(x, 'base64').toString() : Buffer.from(x.replace(/=\n/g, '').replace(/=([0-9A-F]{2})/g, (_, n) => String.fromCharCode(parseInt(n, 16))), 'latin1').toString(); });
+const until = async (f: () => unknown) => { for (let n = 0; n < 60 && !(await f()); n++) await new Promise((r) => setTimeout(r, 100)); assert.ok(await f()); };
+before(async () => {
+  await Promise.all(([[tg, 4698], [telebirr, 4697], [wa, 4696], [post25, 4695]] as const).map(([s, p]) => new Promise<void>((r) => s.listen(p, '127.0.0.1', r))));
+  server = spawn(process.execPath, ['src/server.ts'], { env: { ...process.env, DATABASE_URL: spare.url, PORT: String(PORT), TELEGRAM_API: 'http://127.0.0.1:4698', TELEBIRR_API: 'http://127.0.0.1:4697', WHATSAPP_API: 'http://127.0.0.1:4696', TELEBIRR_GAP: '1', MAIL_PLAIN: '1', NOTIFY_EVERY: '200', DATA_DIR: dir, TRUST_PROXY: '1', NODE_ENV: 'test', SITE_ORIGIN: ORIGIN }, stdio: ['ignore', 'pipe', 'inherit'] });
+  await new Promise((r) => server.stdout!.once('data', r));
+  boss = await staff('0911999999');
+  assert.match((await order(`${(await add()).pid}.0.1`, 900)).text, /has to add its telebirr number/, 'no number, no order');
+  assert.equal((await row('SELECT count(*) AS n FROM orders')).n, 0);
+  assert.equal((await money('0911333333')).status, 303);
+});
+after(async () => { server.kill(); await db.end(); await spare.drop(); tg.close(); telebirr.close(); wa.close(); post25.close(); rmSync(dir, { recursive: true }); });
+
+test('security headers are on every kind of answer', async () => {
+  for (const p of ['/', '/style.css', '/nope', '/am', '/photo/x.webp', '/robots.txt']) {
+    const { headers: h } = await get(p);
+    const csp = h.get('content-security-policy') ?? '';
+    assert.match(csp, /default-src 'none'/, p);
+    assert.doesNotMatch(csp, /unsafe|\*/, p);
+    assert.equal(h.get('x-content-type-options'), 'nosniff', p);
+    assert.equal(h.get('x-frame-options'), 'DENY', p);
+  }
+});
+test('pages have no inline script or style that the policy would block', async () => {
+  const i = await add();
+  for (const p of ['/', '/shop', '/shop/shoes', '/shop?q=blue', `/item/blue-canvas-shoes-${i.pid}`, '/bag', '/owner', '/owner/items', `/owner/items/${i.pid}`, '/owner/settings', '/ordering', '/account', '/account/notify']) {
+    const r = await get(p, { cookie: `${boss}; bag=${i.pid}.0.1` });
+    assert.equal(r.status, 200, p);
+    assert.doesNotMatch(r.text, /<script(?![^>]*(src=|ld\+json))|\sstyle=|\son\w+="|javascript:/i, p);
+  }
+});
+test('requests from other sites are refused', async () => {
+  for (const origin of ['https://evil.example', 'null', `http://localhost:${PORT}.evil.example`, 'http://localhost:1']) for (const p of ['/sign-in', '/order', '/bag', '/owner/settings']) assert.equal((await post(p, { cookie: boss, headers: { origin } })).status, 403, origin + p);
+  assert.equal((await http('DELETE', '/owner', { cookie: boss, headers: { origin: 'https://evil.example' } })).status, 403);
+});
+
+test('the shop tools need a sign-in, every one of them', async () => {
+  const i = await add(); await order(`${i.pid}.0.1`, 900); const o = (await lastOrder());
+  for (const l of ['', '/am']) {
+    for (const p of ['/owner', '/owner/items', '/owner/items/new', `/owner/items/${i.pid}`, '/owner/settings', `/owner/orders/${o.pid}/proof`, '/OWNER', '/owner/', '//owner']) assert.notEqual((await get(l + p)).status, 200, l + p);
+    for (const p of ['/owner/items/new', `/owner/items/${i.pid}`, `/owner/items/${i.pid}/hide`, `/owner/items/${i.pid}/delete`, '/owner/settings', '/owner/password', '/owner/money', `/owner/orders/${o.pid}/refuse`, `/owner/orders/${o.pid}`, `/owner/orders/${o.pid}/delete`]) for (const cookie of [undefined, 'sid=made-up'])
+      assert.match((await post(l + p, { cookie, body: { ...draft, from: 'new', to: 'cancelled', phone: '0911222333' } })).loc, /sign-in/, l + p);
+  }
+  assert.equal((await lastOrder()).status, 'new'); assert.ok((await row('SELECT 1 FROM items WHERE id = ? AND hidden = 0', i.id))); assert.equal((await row("SELECT 1 FROM settings WHERE key = 'phone'")), undefined);
+  for (const p of ['/join', '/register', '/reset/x', '/admin']) assert.equal((await get(p)).status, 404, p);
+});
+test('session: hashed at rest, renewed at sign-in, gone after sign-out', async () => {
+  assert.ok(!(await all<{ t: string }>('SELECT token_hash AS t FROM sessions')).some((x) => boss.includes(x.t)));
+  const old = await staff('0911888888'), r = await post('/sign-in', { cookie: old, body: { id: '0911888888', password: PW } }), fresh = sid(r);
+  assert.notEqual(fresh, old); assert.equal((await get('/owner', { cookie: old })).status, 303, 'old token must be dead');
+  assert.match(r.headers.getSetCookie().join(), /HttpOnly/); assert.match(r.headers.getSetCookie().join(), /SameSite=Lax/);
+  await post('/sign-out', { cookie: fresh }); assert.equal((await get('/owner', { cookie: fresh })).status, 303);
+});
+test('sign-in: same answer for unknown phone and wrong password, and guessing is limited per account across addresses', async () => {
+  await staff('0911777777');
+  const a = await post('/sign-in', { body: { id: '0911777777', password: 'wrong-wrong-1' } }), b = await post('/sign-in', { body: { id: '0999999999', password: 'wrong-wrong-1' } });
+  assert.equal(a.status, 401); assert.equal(b.status, 401); assert.equal(a.text.replaceAll('0911777777', ''), b.text.replaceAll('0999999999', ''));
+  const codes: number[] = [];
+  for (let i = 0; i < 10; i++) codes.push((await post('/sign-in', { body: { id: i % 2 ? '+251 911 777 777' : '0911777777', password: 'nope-nope-' + i } })).status);
+  assert.deepEqual(codes.slice(-2), [429, 429]);
+});
+test('a forged forwarded address does not escape the address limit', async () => {
+  let last = 0;
+  for (let i = 0; i < 32; i++) last = (await post('/sign-in', { body: { id: `nobody${i}`, password: 'a' }, ip: `1.2.3.${i}, 10.200.0.1` })).status;
+  assert.equal(last, 429);
+});
+test('sign-in does not send people to other sites', async () => {
+  await staff('0911666666');
+  for (const next of ['https://evil.example', '//evil.example', '/\\evil.example', '/\t/evil.example', 'javascript:alert(1)']) assert.equal((await post('/sign-in', { body: { id: '0911666666', password: PW, next } })).loc, '/owner', next);
+});
+test('a password change needs the old one, refuses weak ones and ends every session', async () => {
+  const c = await staff('0911555555'), second = sid(await post('/sign-in', { body: { id: '0911555555', password: PW } }));
+  assert.equal((await post('/account/password', { cookie: second, body: { current: 'wrong', password: 'another-good-one-9' } })).status, 400);
+  for (const password of ['short', 'aaaaaaaaaaaa', '1234567890', 'password12']) assert.equal((await post('/account/password', { cookie: second, body: { current: PW, password } })).status, 400, password);
+  assert.equal((await post('/account/password', { cookie: second, body: { current: PW, password: 'another-good-one-9' } })).status, 303);
+  for (const cookie of [c, second]) assert.equal((await get('/owner', { cookie })).status, 303);
+});
+
+test('script in items, orders and settings is shown as text', async () => {
+  const x = `</script><img src=x onerror=alert(1)>"'`, i = await add({ title: `Shoe ${x}`, description: `Text ${x}` });
+  const page = (await get((await get(`/item/x-${i.pid}`)).loc)).text;
+  assert.ok(!page.includes('<img src=x')); assert.ok(page.includes('&lt;img src=x'));
+  const ld = [...page.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map((m) => JSON.parse(m[1]!));
+  assert.ok(ld.some((o) => o['@type'] === 'Product' && o.name.includes('<img src=x')), 'data stays correct inside JSON');
+  const sent = await order(`${i.pid}.0.1`, 900, { name: 'S <img src=x>', note: x, method: 'delivery', address: `Bole ${x}` });
+  assert.match(sent.loc, /^\/order\//);
+  await post('/owner/settings', { cookie: boss, body: { address: x, hours: x } });
+  for (const p of ['/owner', '/owner/items', '/owner/settings', sent.loc, '/', '/about', `/shop?q=${encodeURIComponent(x)}`]) assert.ok(!(await get(p, { cookie: boss })).text.includes('<img src=x'), p);
+  assert.equal((await post('/owner/settings', { cookie: boss, body: { telegram: 'x/../../evil' } })).status, 400);
+  await post('/owner/settings', { cookie: boss, body: {} });
+});
+test('search input is never read as SQL or search syntax', async () => {
+  for (const q of [`' OR 1=1 --`, `"`, `" OR title:*`, 'NEAR(a b)', '*', 'a" AND "b', '\u0000', '%', 'x'.repeat(3000)]) for (const p of ['/shop?q=', '/shop/shoes?size=', '/shop/shoes?sort=', '/shop?min=', '/shop?page=', '/shop?category='])
+    assert.ok([200, 302].includes((await get(p + encodeURIComponent(q))).status), p + q.slice(0, 20));
+  for (const p of ['/shop/constructor', '/shop/__proto__', '/shop/shoes?condition=constructor', '/shop?sort=__proto__', '/photo/..%2f..%2fshop.db', '/%2e%2e/package.json', '/..%2fpackage.json', '/style.css%00', '/item/%E0%A4%A']) assert.ok((await get(p)).status < 500, p);
+  assert.ok(!(await get('/..%2fpackage.json')).text.includes('"dependencies"'));
+});
+
+test('a broken or made-up bag cookie does no harm', async () => {
+  const i = await add();
+  for (const b of ['x', `${i.pid}.99.1`, `${i.pid}.0.9`, `${i.pid}.0.-1`, 'constructor1.0.1', '%00', '_'.repeat(5000), `${i.pid}.0.1_`.repeat(300)]) assert.equal((await get('/bag', { cookie: `bag=${b}; saved=${b}` })).status, 200, b.slice(0, 30));
+  for (const size of ['99', '-1', 'x', '1']) assert.equal((await post('/bag', { body: { pid: i.pid, size } })).status === 303, size === '1', size);
+  assert.equal((await post('/bag', { body: { pid: i.pid, size: '1' } })).loc, '/bag?ok=gone', 'a size the shop does not have');
+});
+test('several pieces at once: good ones go in, bad ones are left out and reported', async () => {
+  const a = await add(), b = await add({ s3: '' }), hid = await add(); await post(`/owner/items/${hid.pid}/hide`, { cookie: boss });
+  const many = (body: Record<string, string>, picks: string[], cookie?: string) => { const p = new URLSearchParams(body); for (const x of picks) p.append('pick', x); return fetch(`${ORIGIN}/bag/many`, { method: 'POST', body: p, redirect: 'manual', headers: { origin: ORIGIN, ...(cookie ? { cookie } : {}) } }); };
+  const bagOf = (r: Response) => r.headers.getSetCookie().find((x) => x.startsWith('bag='))?.split(';')[0];
+  const ok = await many({ [`size-${a.pid}`]: '3' }, [a.pid, b.pid, b.pid]);
+  assert.equal(ok.headers.get('location'), '/bag?ok=added'); assert.equal(bagOf(ok), `bag=${a.pid}.3.1_${b.pid}.0.1`, 'a single size needs no choice, and a repeat counts once');
+  const some = await many({ [`size-${hid.pid}`]: '0' }, [a.pid, b.pid, hid.pid, 'made-up', '__proto__']);
+  assert.equal(some.headers.get('location'), '/bag?ok=some'); assert.equal(bagOf(some), `bag=${b.pid}.0.1`);
+  for (const size of ['99', '-1', '1', 'x']) assert.equal((await many({ [`size-${a.pid}`]: size }, [a.pid])).headers.get('location'), '/bag?ok=some', size);
+  assert.equal((await many({}, [])).headers.get('location'), '/shop');
+  assert.ok((await many({}, Array.from({ length: 900 }, () => randomId()))).status < 500);
+  const full = await Promise.all(Array.from({ length: 13 }, () => add({ s3: '' }))), r = await many({}, full.map((x) => x.pid));
+  assert.equal(r.headers.get('location'), '/bag?ok=some'); assert.equal(bagOf(r)!.split('_').length, 12);
+});
+test('prices and stock come from the shop, not from the customer', async () => {
+  const i = await add(), n = async () => (await row('SELECT count(*) AS n FROM orders')).n, before = await n();
+  assert.equal((await order(`${i.pid}.0.1`, 1)).status, 400, 'made-up total');
+  assert.equal((await order(`${i.pid}.0.3`, 2700)).status, 400, 'more than there is');
+  assert.equal((await order(`${i.pid}.1.1`, 900)).status, 400, 'size not in stock');
+  assert.equal((await order('', 0)).status, 400, 'empty bag');
+  await post(`/owner/items/${i.pid}/hide`, { cookie: boss });
+  assert.equal((await order(`${i.pid}.0.1`, 900)).status, 400, 'hidden item');
+  assert.equal(await n(), before);
+  await post(`/owner/items/${i.pid}/show`, { cookie: boss });
+  assert.equal((await order(`${i.pid}.0.2`, 1800, { status: 'done', id: '1', price: '1' })).status, 303);
+  assert.equal((await lastOrder()).total, 1800); assert.equal((await lastOrder()).status, 'new');
+});
+test('orders: bad details refused, the same form twice is one order, three waiting per account', async () => {
+  const i = await add({ s0: '20' }), bag = `${i.pid}.0.1`, key = randomId(22);
+  for (const over of [{ method: 'drone' }, { method: 'delivery', address: '' }, { method: 'delivery', address: 'x'.repeat(201) }, { key: 'short' }] as Record<string, string>[]) assert.equal((await order(bag, 900, over)).status, 400, JSON.stringify(over));
+  const who = await buyer(), twice = await Promise.all([1, 2].map(() => order(bag, 900, { key }, undefined, who)));
+  assert.deepEqual([...new Set(twice.map((r) => r.loc))], [`/order/${key}`]);
+  assert.equal((await row('SELECT count(*) AS n FROM orders WHERE pid = ?', key)).n, 1);
+  const codes = (await Promise.all([1, 2, 3, 4].map(() => order(bag, 900, {}, undefined, who)))).map((r) => r.status);
+  assert.deepEqual(codes.sort(), [303, 303, 400, 400], 'three open orders at most, also when they are sent at the same moment');
+  let last = 0;
+  for (let n = 0; n < 31; n++) last = (await order(bag, 900, { method: 'x' }, '10.77.0.1')).status;
+  assert.equal(last, 429);
+});
+test('an order page shows no phone or address, is not cached, and cannot be guessed by number', async () => {
+  const i = await add(), r = await order(`${i.pid}.0.1`, 900, { phone: '0914123456', method: 'delivery', address: 'Secret Street 7', note: 'secret note' }), p = await get(r.loc);
+  assert.equal(p.status, 200);
+  for (const x of ['selam_t', '0914123456', '914123456', 'Secret Street', 'secret note', 'Selam']) assert.ok(!p.text.includes(x), x);
+  assert.equal(p.headers.get('cache-control'), 'no-store'); assert.equal(p.headers.get('referrer-policy'), 'same-origin', 'private from other sites, while browsers still send Origin with the forms on it'); assert.match(p.text, /noindex/);
+  assert.equal((await get(`/order/${(await lastOrder()).id}`)).status, 404);
+});
+test('stock: taken once on confirm, never below zero, put back on cancel', async () => {
+  // Orders whose hour has passed, so the stock is free again.
+  const i = await add(), mk = async (q: number) => { await order(`${i.pid}.0.${q}`, 900 * q); const p = (await lastOrder()).pid; await run('UPDATE orders SET hold_until = 1 WHERE pid = ?', p); await until(async () => (await left(i.id)) === 2); return p; };
+  const [a, b] = [await mk(2), await mk(1)];
+  assert.equal((await left(i.id)), 2, 'an order that ran out takes nothing');
+  await Promise.all([move(a, 'new', 'confirmed'), move(a, 'new', 'confirmed')]);
+  assert.equal((await left(i.id)), 0);
+  assert.match((await move(b, 'new', 'confirmed')).loc, /ok=short/);
+  assert.equal((await row('SELECT status AS s FROM orders WHERE pid = ?', b)).s, 'new'); assert.equal((await left(i.id)), 0);
+  await Promise.all([move(a, 'confirmed', 'cancelled'), move(a, 'confirmed', 'cancelled')]);
+  assert.equal((await left(i.id)), 2, 'put back once');
+  assert.match((await move(a, 'cancelled', 'confirmed')).loc, /ok=stale/);
+  assert.equal((await post(`/owner/orders/${b}/delete`, { cookie: boss })).status, 404, 'an open order cannot be deleted');
+});
+test('a deleted item leaves old orders readable and its photo file gone', async () => {
+  const i = await add(), ph = (await row('SELECT id FROM photos WHERE item_id = ?', i.id)).id as string;
+  const r = await order(`${i.pid}.0.1`, 900);
+  assert.equal((await post(`/owner/items/${i.pid}/delete`, { cookie: boss })).status, 303);
+  assert.ok((await get(r.loc)).text.includes('Blue canvas shoes')); assert.equal((await get('/owner', { cookie: boss })).status, 200);
+  assert.ok(!readdirSync(`${dir}/photos`).some((f) => f.startsWith(ph)));
+});
+test('hidden items are not public anywhere', async () => {
+  const i = await add({ title: 'Zebra boots' }); await post(`/owner/items/${i.pid}/hide`, { cookie: boss });
+  assert.equal((await get(`/item/zebra-boots-${i.pid}`)).status, 404);
+  for (const p of ['/', '/shop', '/shop/shoes', '/shop?q=zebra', '/sitemap.xml', '/saved']) assert.ok(!(await get(p, { cookie: `saved=${i.pid}` })).text.includes(i.pid + '"') , p);
+  assert.equal((await get(`/item/zebra-boots-${i.pid}`, { cookie: boss })).status, 200);
+});
+
+test('photos: only real images, metadata removed, safe type', async () => {
+  const ad = await add(), ph = (await (await row('SELECT id FROM photos WHERE item_id = ?', ad.id))) as { id: string };
+  const file = readFileSync(`${dir}/photos/${ph.id}.webp`);
+  assert.ok((await photo()).includes('SECRETMARK'), 'the test photo does carry metadata');
+  assert.ok(!file.includes('SECRETMARK')); assert.equal((await sharp(file).metadata()).exif, undefined);
+  assert.equal((await get(`/photo/${ph.id}.webp`)).headers.get('content-type'), 'image/webp');
+  const bomb = await sharp({ create: { width: 12000, height: 12000, channels: 3, background: '#000' } }).png().toBuffer();
+  const bad: [string, Buffer][] = [['svg', Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')], ['html', Buffer.from('<script>alert(1)</script>')], ['fake jpeg', Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('<script>')])], ['pixel bomb', bomb], ['tiny', await sharp({ create: { width: 5, height: 5, channels: 3, background: '#000' } }).png().toBuffer()]];
+  const n = readdirSync(`${dir}/photos`).length;
+  for (const [name, b] of bad) assert.equal((await post('/owner/items/new', { cookie: boss, multipart: true, body: { ...draft, photos: [new Blob([new Uint8Array(await photo())]), new Blob([new Uint8Array(b)], { type: 'image/png' })] } })).status, 400, name);
+  assert.equal(readdirSync(`${dir}/photos`).length, n, 'nothing left behind after a refused upload');
+});
+test('large bodies are refused without sign-in', async () => {
+  assert.equal((await post('/sign-in', { body: { id: 'a', password: 'x'.repeat(60_000) } })).status, 413);
+  assert.equal((await post('/owner/items/new', { body: { title: 'x'.repeat(60_000) } })).status, 413);
+});
+test('item form: bad input refused, extra fields ignored, photo required', async () => {
+  for (const over of [{ price: '0' }, { price: '-5' }, { price: '1e9' }, { s0: '-1', s3: '' }, { s0: '', s3: '' }, { s0: '1000' }, { condition: 'constructor' }, { title: 'x' }, { category: '__proto__' }] as Record<string, string>[])
+    assert.equal((await post('/owner/items/new', { cookie: boss, multipart: true, body: { ...draft, ...over, photos: await blob() } })).status, 400, JSON.stringify(over));
+  assert.equal((await post('/owner/items/new', { cookie: boss, multipart: true, body: draft })).status, 400);
+  const i = await add({ demo: '1', hidden: '1', pid: 'x', s99: '5' });
+  assert.deepEqual({ ...(await row('SELECT demo, hidden FROM items WHERE id = ?', i.id)) }, { demo: 0, hidden: 0 });
+});
+test('order messages: sent once, retried after a failure, no personal details, token never shown', async () => {
+  const i = await add({ title: 'Told shoes' }), token = '12345:' + 'S'.repeat(35), who = { name: 'Private Person', phone: '0915123456', method: 'delivery', address: 'Hidden Road 9', note: 'quiet note' };
+  assert.equal(told.length, 0, 'nothing is sent before it is connected');
+  writeFileSync(`${dir}/telegram.json`, JSON.stringify({ token, chat: 7, bot: 'medeb_bot', since: Date.now() - 1 }), { mode: 0o600 });
+  tgStatus = 500;
+  assert.equal((await order(`${i.pid}.0.1`, 900, who)).status, 303, 'the order works while Telegram is down');
+  const key = (await lastOrder()).pid; assert.equal((await prove(key, 'TOLD123456')).status, 303);
+  const id = (await lastOrder()).id as number, sent = async () => (await row('SELECT notified AS n FROM orders WHERE id = ?', id)).n;
+  await until(() => told.length); assert.equal(await sent(), 0);
+  const bad = (await get('/owner/settings', { cookie: boss })).text;
+  assert.ok(bad.includes('medeb_bot') && bad.includes('busy') && !bad.includes(token));
+  tgStatus = 200; await until(sent);
+  const n = told.length; await new Promise((r) => setTimeout(r, 700)); assert.equal(told.length, n, 'not sent twice');
+  assert.equal(told.at(-1)!.url, `/bot${token}/sendMessage`); assert.equal(JSON.parse(told.at(-1)!.body).chat_id, 7); assert.ok(told.at(-1)!.body.includes('Told shoes'));
+  for (const t of told) for (const x of ['selam_t', 'Private Person', '915123456', 'Hidden Road', 'quiet note']) assert.ok(!t.body.includes(x), x);
+  rmSync(`${dir}/telegram.json`);
+});
+const money = (telebirr: string, confirm = PW, cookie = boss) => post('/owner/money', { cookie, body: { telebirr, telebirrName: telebirr ? 'Medeb Shop' : '', confirm } });
+const prove = async (key: string, txn: string, shot?: Blob | null, ip?: string) => post(`/order/${key}/proof`, { ip, multipart: true, body: { txn, ...(shot === null ? {} : { shot: shot ?? (await blob()) }) } });
+const by = async (pid: string) => (await row('SELECT * FROM orders WHERE pid = ?', pid));
+const proofs = () => readdirSync(`${dir}/proofs`);
+async function paying(id: string, q = 1, over: Record<string, string> = {}) { const r = await order(`${id}.0.${q}`, 900 * q, over); assert.equal(r.status, 303, r.text.slice(0, 300)); return r.loc.slice(7); }
+test('telebirr number: needs the password, is checked, and guessing is limited', async () => {
+  const now = async () => (await row("SELECT value AS v FROM settings WHERE key = 'telebirr'")).v;
+  assert.equal((await money('0911222222', 'wrong-wrong-1')).status, 400); assert.equal(await now(), '0911333333');
+  for (const x of ['', 'abc', '12', '<b>1</b>', '1234567890123']) assert.equal((await money(x)).status, 400, x);
+  await post('/owner/settings', { cookie: boss, body: { telebirr: '0900000000' } }); assert.equal(await now(), '0911333333', 'the ordinary form cannot set it');
+  const other = await staff('0911444444'); let last = 0;
+  for (let n = 0; n < 9; n++) last = (await money('0911333333', `guess-${n}`, other)).status;
+  assert.equal(last, 429);
+});
+test('paying first: pieces are held, let go when the hour is over, and can be held again', async () => {
+  const i = await add(), a = await paying(i.pid, 2);
+  assert.equal((await left(i.id)), 0, 'held at once'); assert.equal((await order(`${i.pid}.0.1`, 900)).status, 400, 'nobody else can pay for it');
+  const p = (await get(`/order/${a}`)).text; assert.ok(p.includes('0911333333') && p.includes('Medeb Shop') && p.includes('1,800'));
+  await run('UPDATE orders SET hold_until = 1 WHERE pid = ?', a); await until(async () => (await left(i.id)) === 2);
+  assert.ok(!(await get(`/order/${a}`)).text.includes('0911333333'), 'no number to pay to while nothing is held');
+  await Promise.all([post(`/order/${a}/hold`), post(`/order/${a}/hold`)]); assert.equal((await left(i.id)), 0, 'held once');
+  await run('UPDATE orders SET hold_until = 1 WHERE pid = ?', a); await until(async () => (await left(i.id)) === 2);
+  await paying(i.pid, 1); assert.match((await post(`/order/${a}/hold`)).loc, /ok=soldout/); assert.equal((await left(i.id)), 1);
+  await run('UPDATE orders SET created_at = 1 WHERE pid = ?', a); await until(async () => (await by(a)).status === 'cancelled'); assert.equal((await left(i.id)), 1, 'closing it returns nothing twice');
+});
+test('payment proof: private, checked, sent once, and stock is right to the end', async () => {
+  const i = await add(), a = await paying(i.pid, 2), before = proofs().length;
+  for (const x of ['', 'short', "A'; DROP TABLE orders", 'A'.repeat(21)]) assert.equal((await prove(a, x)).status, 400, x);
+  assert.equal((await prove(a, 'CHQ0FJ403X', null)).status, 400);
+  for (const b of ['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', '\xff\xd8\xff']) assert.equal((await prove(a, 'CHQ0FJ403X', new Blob([b], { type: 'image/png' }))).status, 400);
+  assert.equal((await prove(a, 'CHQ0FJ403X', new Blob([new Uint8Array(9 * 1024 * 1024)]))).status, 413);
+  assert.equal((await prove(randomId(22), 'CHQ0FJ403X')).status, 404); assert.equal(proofs().length, before);
+  await Promise.all([prove(a, ' chq0fj403x '), prove(a, 'ZZZZ999999')]); assert.equal(proofs().length, before + 1, 'one file kept');
+  const o = (await by(a)), pic = `/owner/orders/${a}/proof`; assert.ok(['CHQ0FJ403X', 'ZZZZ999999'].includes(String(o.txn)));
+  await run('UPDATE orders SET hold_until = 1 WHERE pid = ?', a); await new Promise((r) => setTimeout(r, 500)); assert.equal((await left(i.id)), 0, 'a paid order keeps its pieces');
+  const page = await get(`/order/${a}`); assert.ok(!page.text.includes(String(o.proof)) && !page.text.includes(String(o.txn)));
+  assert.notEqual((await get(pic)).status, 200); assert.equal((await get(`/photo/${o.proof}.webp`)).status, 404);
+  const seen = await get(pic, { cookie: boss }); assert.equal(seen.status, 200); assert.match(seen.headers.get('cache-control')!, /no-store/);
+  assert.ok(!readFileSync(`${dir}/proofs/${o.proof}.webp`).includes('SECRETMARK'));
+  const j = await add(), b = await paying(j.pid); await prove(b, String(o.txn)); assert.ok((await get('/owner', { cookie: boss })).text.includes(`also used in order ${o.id}`));
+  await move(a, 'new', 'confirmed'); assert.equal((await left(i.id)), 0, 'not taken twice');
+  await move(a, 'confirmed', 'cancelled'); assert.equal((await left(i.id)), 2);
+  await post(`/owner/orders/${a}/delete`, { cookie: boss }); assert.ok(!proofs().includes(`${o.proof}.webp`));
+});
+test('a refused payment can be sent again, and an old page cannot refuse the new one', async () => {
+  const i = await add(), a = await paying(i.pid); await prove(a, 'AAAA111111');
+  const first = String((await by(a)).proof_at), refuse = (seen: string) => post(`/owner/orders/${a}/refuse`, { cookie: boss, body: { seen } }), n = proofs().length;
+  assert.match((await refuse(first)).loc, /changed/); assert.equal((await by(a)).proof, null); assert.equal(proofs().length, n - 1); assert.equal((await left(i.id)), 1, 'still held');
+  assert.match((await get(`/order/${a}`)).text, /could not find your payment/);
+  await prove(a, 'BBBB222222'); assert.match((await refuse(first)).loc, /stale/); assert.equal((await by(a)).txn, 'BBBB222222');
+});
+test('money that arrives after the hold is kept, and the shop is told the pieces are gone', async () => {
+  const i = await add({ s0: '1' }), a = await paying(i.pid);
+  await run('UPDATE orders SET hold_until = 1 WHERE pid = ?', a); await until(async () => (await left(i.id)) === 1);
+  await paying(i.pid); assert.equal((await prove(a, 'LATE000001')).status, 303);
+  assert.deepEqual([(await by(a)).held, (await by(a)).txn, (await left(i.id))], [0, 'LATE000001', 0]);
+  assert.ok((await get('/owner', { cookie: boss })).text.includes('not kept for this order')); assert.match((await move(a, 'new', 'confirmed')).loc, /ok=short/);
+});
+test('one address cannot hold the whole shop', async () => {
+  const i = await add({ s0: '50' }), codes: number[] = [];
+  for (let n = 0; n < 11; n++) codes.push((await order(`${i.pid}.0.1`, 900, {}, '10.78.0.1')).status);
+  assert.deepEqual(codes.slice(-2), [303, 429]); assert.equal((await left(i.id)), 40);
+});
+test('customer messages on Telegram: only to the chat that opened the link, once per change', async () => {
+  const token = '12345:' + 'S'.repeat(35), i = await add({ title: 'Inbox shoes' }), a = await paying(i.pid, 1, { name: 'Private Person', phone: '0915123457', contact: 'telegram', method: 'delivery', address: 'Hidden Road 9', note: 'quiet note' });
+  const to = (chat: number) => told.filter((x) => JSON.parse(x.body).chat_id === chat).map((x) => JSON.parse(x.body).text as string), say = (chat: number, text: string, type = 'private') => chats.push({ update_id: Date.now(), message: { text, chat: { id: chat, type } } });
+  writeFileSync(`${dir}/telegram.json`, JSON.stringify({ token, chat: 7, bot: 'medeb_bot', since: Date.now() }), { mode: 0o600 });
+  assert.ok((await get(`/order/${a}`)).text.includes(`https://t.me/medeb_bot?start=${a}`));
+  say(60, `/start ${a}`, 'group'); say(61, `/start ${randomId(22)}`); say(62, `/start ${(await by(a)).id}`); say(50, `/start ${a}`);
+  await until(() => to(50).length && to(61).length && to(62).length);
+  assert.ok(to(50)[0]!.includes('Inbox shoes') && to(50)[0]!.includes('Waiting for your payment'));
+  assert.ok(![...to(60), ...to(61), ...to(62)].some((x) => x.includes('Inbox'))); assert.equal(to(60).length, 0);
+  say(51, `/start ${a}`); await until(() => to(51).length); assert.ok(!to(51)[0]!.includes('Inbox')); assert.equal((await by(a)).tg_chat, 50, 'nobody can take it over');
+  await new Promise((r) => setTimeout(r, 500)); assert.ok(!to(7).some((x) => x.includes('Inbox')), 'the shop hears about it once it is paid');
+  await prove(a, 'PAID123456'); await until(() => to(7).some((x) => x.includes('Inbox') && x.includes('PAID123456')));
+  await until(() => to(50).some((x) => x.includes('Payment pending')));
+  const n = to(50).length; await move(a, 'new', 'confirmed'); await until(() => to(50).length > n); await new Promise((r) => setTimeout(r, 600));
+  assert.equal(to(50).length, n + 1); assert.match(to(50).at(-1)!, /Confirmed/);
+  for (const x of told) for (const s of ['Private Person', '915123457', 'quiet note']) assert.ok(!x.body.includes(s), s);
+  assert.ok(to(50).at(-1)!.includes('Delivery to: Hidden Road 9')); assert.ok(!to(50).slice(0, -1).some((x) => x.includes('Hidden Road')), 'the address only once it is confirmed'); assert.ok(!to(7).some((x) => x.includes('Hidden Road')), 'not to the shop chat');
+  rmSync(`${dir}/telegram.json`);
+});
+test('the ready-written WhatsApp message goes to the customer of that order', async () => {
+  const i = await add({ title: 'Wa & shoes' }), a = await paying(i.pid, 1, { phone: '0915777000', contact: 'whatsapp', reach: '0915 777 888' }); await prove(a, 'WAWA123456');
+  assert.match((await move(a, 'new', 'confirmed')).loc, /status=confirmed/);
+  const href = (await get('/owner?status=confirmed', { cookie: boss })).text.match(/https:\/\/wa\.me\/251915777888\?text=([^"]+)"/);
+  assert.ok(href && decodeURIComponent(href[1]!).includes('Wa & shoes') && decodeURIComponent(href[1]!).includes(a));
+  for (const p of ['/', '/about', '/ordering', '/faq', '/terms', '/privacy', '/bag']) for (const l of ['', '/am']) assert.equal((await get(l + p === '/am/' ? '/am' : l + p, { cookie: `${buyerCookie}; bag=${i.pid}.3.1` })).status, 200);
+  assert.ok((await get('/bag', { cookie: buyerCookie })).text.includes(`/order/${a}`)); assert.match((await get('/ordering')).text, /Pay with telebirr/);
+  const t = await paying(i.pid, 1, { reach: 'Selam_T' }); await prove(t, 'TGTG123456');
+  assert.ok((await get('/owner', { cookie: boss })).text.includes('https://t.me/Selam_T?text='));
+});
+const ago5 = () => Date.now() - 1000;
+test('a payment telebirr confirms is confirmed by itself, once, and the stock is right', async () => {
+  const i = await add({ title: 'Auto shoes' }), a = await paying(i.pid, 2); papers.set('GOOD000001', { birr: '1,800.00', at: ago5() });
+  assert.match((await prove(a, ' good000001 ')).loc, /ok=proof/);
+  assert.deepEqual([(await by(a)).status, (await by(a)).check_state, (await by(a)).held, (await left(i.id))], ['confirmed', 'ok', 1, 0]);
+  assert.match((await get(`/order/${a}`)).text, /<h1>Confirmed<\/h1>/); assert.match((await get('/owner?status=confirmed', { cookie: boss })).text, /telebirr confirmed this payment/);
+  await move(a, 'confirmed', 'cancelled'); assert.equal((await left(i.id)), 2);
+});
+test('anything telebirr does not fully confirm stays pending, with the reason for the shop and never for the customer', async () => {
+  const bad: [string, Paper | null, string, RegExp][] = [
+    ['BADNOTF001', null, 'notfound', /does not know this transaction/], ['BADAMNT001', { birr: '899.99' }, 'amount', /paid less/], ['BADACCT001', { account: '2519****3334' }, 'receiver', /another account/],
+    ['BADACCT002', { account: '2519****333' }, 'receiver', /another account/], ['BADNAME001', { to: 'Medeb Abebe' }, 'name', /not the name/], ['BADSTAT001', { status: 'Processing' }, 'status', /not show this payment as completed/],
+    ['BADSTAT002', { status: 'Reversed' }, 'status', /completed/], ['BADOLD0001', { at: Date.now() - 3_600_000 }, 'early', /before the order/], ['BADFUTR001', { at: Date.now() + 7_200_000 }, 'future', /in the future/],
+    ['BADREFR001', { ref: 'OTHER00001' }, 'unreadable', /could not be read/], ['BADBIRR001', { birr: '-900' }, 'unreadable', /could not be read/], ['BADDOWN001', { http: 500 }, 'unreachable', /did not answer/],
+  ];
+  const i = await add({ s0: '50' });
+  for (const [txn, p, why, says] of bad) {
+    if (p) papers.set(txn, p);
+    const a = await paying(i.pid); await prove(a, txn);
+    const o = (await by(a)); assert.deepEqual([o.status, o.check_state, o.check_why, o.held], ['new', 'pending', why, 1], txn);
+    const seen = await get(`/order/${a}`); assert.match(seen.text, /<h1>Payment pending<\/h1>/, txn);
+    if (why !== 'notfound') assert.doesNotMatch(seen.text, says, txn);
+    const own = (await get('/owner', { cookie: boss })).text; assert.match(own, /Pending payments \(\d+\)/); assert.match(own, says, txn); assert.ok(own.includes(txn), 'the pending list opens first');
+    assert.equal(Number(o.check_at) > 0, ['notfound', 'unreachable', 'unreadable', 'status'].includes(why), `${why}: asked again by itself only if that can help`);
+  }
+});
+test('one payment never pays for two orders, not at once, not later, not after the order is deleted', async () => {
+  const i = await add({ s0: '50' }); papers.set('TWICE00001', { at: Date.now() + 60_000 });
+  const [a, b, c] = [await paying(i.pid), await paying(i.pid), await paying(i.pid)];
+  await Promise.all([prove(a, 'TWICE00001'), prove(b, 'TWICE00001')]); await new Promise((r) => setTimeout(r, 500));
+  assert.ok((await all("SELECT 1 FROM orders WHERE pid = ANY(?) AND status = 'confirmed'", [a, b])).length <= 1);
+  papers.set('ONCE000001', { at: Date.now() + 60_000 }); const d = await paying(i.pid); await prove(d, 'ONCE000001'); assert.equal((await by(d)).status, 'confirmed');
+  await move(d, 'confirmed', 'cancelled'); await post(`/owner/orders/${d}/delete`, { cookie: boss }); assert.equal((await by(d)), undefined);
+  await prove(c, 'ONCE000001'); assert.deepEqual([(await by(c)).status, (await by(c)).check_why], ['new', 'used']);
+  // Confirmed by hand counts as used too.
+  const e = await paying(i.pid), f = await paying(i.pid); await prove(e, 'HAND000001'); await move(e, 'new', 'confirmed'); papers.set('HAND000001', { at: Date.now() }); await prove(f, 'HAND000001'); assert.equal((await by(f)).check_why, 'used');
+});
+test('a pending payment is asked about again, and the customer can correct a wrong number', async () => {
+  const i = await add({ s0: '9' }), a = await paying(i.pid); await prove(a, 'LATER00001'); assert.equal((await by(a)).check_why, 'notfound');
+  papers.set('LATER00001', {}); await run('UPDATE orders SET check_at = 1 WHERE pid = ?', a); await until(async () => (await by(a)).status === 'confirmed');
+  const b = await paying(i.pid); await prove(b, 'TYPO000001'); papers.set('RIGHT00001', {});
+  assert.match((await get(`/order/${b}`)).text, /Check this number/); assert.equal((await post(`/order/${b}/txn`, { body: { txn: '<b>' } })).status, 400);
+  await post(`/order/${b}/txn`, { body: { txn: 'right00001' } }); assert.deepEqual([(await by(b)).status, (await by(b)).txn], ['confirmed', 'RIGHT00001']);
+  await post(`/order/${b}/txn`, { body: { txn: 'TYPO000002' } }); assert.equal((await by(b)).txn, 'RIGHT00001', 'nothing to correct any more');
+  const c = await paying(i.pid); papers.set('LOW0000001', { birr: '1' }); await prove(c, 'LOW0000001'); await post(`/order/${c}/txn`, { body: { txn: 'RIGHT00002' } }); assert.equal((await by(c)).txn, 'LOW0000001', 'only an unknown number can be changed');
+  papers.set('LOW0000001', {}); const other = await post(`/owner/orders/${c}/check`); assert.ok(other.loc.includes('sign-in') || other.status >= 400); assert.equal((await by(c)).status, 'new', 'customers cannot use the shop button');
+  assert.match((await post(`/owner/orders/${c}/check`, { cookie: boss })).loc, /status=confirmed/); assert.equal((await by(c)).status, 'confirmed');
+});
+test('a good payment for a piece that is gone is pending, not confirmed', async () => {
+  const i = await add({ s0: '1' }), a = await paying(i.pid); await run('UPDATE orders SET hold_until = 1 WHERE pid = ?', a); await until(async () => (await left(i.id)) === 1); await paying(i.pid);
+  papers.set('GONE000001', {}); await prove(a, 'GONE000001'); assert.deepEqual([(await by(a)).status, (await by(a)).check_why, (await by(a)).held, (await left(i.id))], ['new', 'short', 0, 0]);
+  assert.equal((await row("SELECT count(*) AS n FROM used_txns WHERE txn = 'GONE000001'")).n, 0);
+});
+test('the shop and the customer are told by themselves, on Telegram and on WhatsApp', async () => {
+  writeFileSync(`${dir}/telegram.json`, JSON.stringify({ token: '12345:' + 'S'.repeat(35), chat: 7, bot: 'medeb_bot', since: Date.now() - 1 }), { mode: 0o600 });
+  writeFileSync(`${dir}/whatsapp.json`, JSON.stringify({ id: '1234567', token: 'W'.repeat(60), template: 'medeb_order', lang: 'en', number: '+251 900', since: Date.now() - 1 }), { mode: 0o600 });
+  const shop = () => told.map((x) => JSON.parse(x.body)).filter((x) => x.chat_id === 7).map((x) => x.text as string), i = await add({ title: 'News shoes', s0: '9' });
+  const a = await paying(i.pid, 1, { name: 'Private Person', contact: 'whatsapp', reach: '0915 777 999' }); papers.set('NEWS000001', {}); await prove(a, 'NEWS000001');
+  await until(() => wrote.length && shop().some((x) => x.includes('NEWS000001'))); await new Promise((r) => setTimeout(r, 600));
+  assert.equal(wrote.length, 1, 'written once'); const m = wrote[0]!; assert.deepEqual([m.url, m.auth, m.body.to, m.body.template.name], ['/1234567/messages', `Bearer ${'W'.repeat(60)}`, '251915777999', 'medeb_order']);
+  const v = m.body.template.components[0]!.parameters.map((x) => x.text); assert.equal(v[1], 'Confirmed'); assert.ok(v[2]!.includes('News shoes') && v[5]!.endsWith(`/order/${a}`)); assert.ok(v.every((x) => !/[\n\t]/.test(x)));
+  assert.match(shop().at(-1)!, /PAID, order/); assert.equal((await by(a)).told, 'whatsapp'); assert.match((await get('/owner?status=confirmed', { cookie: boss })).text, /Sent automatically on WhatsApp/);
+  const b = await paying(i.pid, 1, { contact: 'whatsapp', reach: '0915777998' }); papers.set('NEWS000002', { birr: '5' }); await prove(b, 'NEWS000002');
+  await until(() => shop().some((x) => x.includes('NEWS000002') && x.includes('PENDING') && x.includes('paid less')) && wrote.length === 2); assert.equal(wrote[1]!.body.template.components[0]!.parameters[1]!.text, 'Payment pending');
+  // Somebody without WhatsApp: the shop gets the button to write by hand, and others still get theirs.
+  waAnswer = [400, { error: { code: 131026, message: 'undeliverable' } }]; await move(b, 'new', 'confirmed'); await until(async () => (await by(b)).tg_due === 0); assert.equal((await by(b)).told, '');
+  assert.ok((await get('/owner?status=confirmed', { cookie: boss })).text.includes('https://wa.me/251915777998?text='));
+  waAnswer = [401, { error: { code: 190, message: 'expired' } }]; await move(b, 'confirmed', 'done'); await until(() => wrote.length === 4); await new Promise((r) => setTimeout(r, 500)); assert.equal((await by(b)).tg_due, 1, 'kept for later'); assert.equal(wrote.length, 4, 'no hammering');
+  const set = (await get('/owner/settings', { cookie: boss })).text; assert.match(set, /WhatsApp said 190/); assert.ok(!set.includes('WWWWWW'));
+  for (const x of wrote) assert.ok(!JSON.stringify(x.body).includes('Private Person')); rmSync(`${dir}/telegram.json`); rmSync(`${dir}/whatsapp.json`);
+});
+const mailOn = () => writeFileSync(`${dir}/email.json`, JSON.stringify({ host: '127.0.0.1', port: 4695, user: 'shop@example.com', pass: 'P'.repeat(16), since: Date.now() - 1 }), { mode: 0o600 });
+test('email: the order, the address and the day reach a customer whose chat does not work', async () => {
+  mailOn(); await post('/owner/settings', { cookie: boss, body: { deliveryDays: '2', address: 'Bole, Test Building', hours: '9 to 6' } });
+  const i = await add({ title: 'Mail & <b>shoes', s0: '9' }), a = await paying(i.pid, 1, { email: 'selam@example.com', method: 'delivery', address: 'Bole <i>Edna Mall', name: 'Private Person' });
+  papers.set('MAIL000001', {}); await prove(a, 'MAIL000001'); await until(() => mails.length === 1); const [text, page] = body(mails[0]!), day = new Date(Date.now() + 2 * 86_400_000 + 3 * 3_600_000).toISOString().slice(0, 10);
+  assert.equal(mails[0]!.to, 'selam@example.com'); assert.match(mails[0]!.data, /Subject: UNIVA, Order \d+: Confirmed/); assert.equal((await by(a)).deliver_on, day); assert.equal((await by(a)).told, 'email');
+  assert.ok(text!.includes('Delivery to: Bole <i>Edna Mall') && text!.includes('Delivery day: ') && text!.includes(String(Number(day.slice(8)))) && text!.includes(`/order/${a}`)); assert.ok(page!.includes('Mail &amp; &lt;b&gt;shoes') && page!.includes('Bole &lt;i&gt;Edna') && !page!.includes('<i>'));
+  // A new day is told again; the same day twice is not.
+  const set = (on: string, time = '', cookie = boss) => post(`/owner/orders/${a}/delivery`, { cookie, body: { on, time } }), later = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
+  assert.notEqual((await set(later, '', '')).loc.includes('changed'), true); assert.equal((await by(a)).deliver_on, day);
+  for (const x of ['', '2020-01-01', '2026-02-31', '9999-01-01', 'x']) assert.match((await set(x)).loc, /badday/, x);
+  await set(later, 'afternoon'); await until(() => mails.length === 2); assert.ok(body(mails[1]!)[0]!.includes(', afternoon')); await set(later, 'afternoon'); await new Promise((r) => setTimeout(r, 500)); assert.equal(mails.length, 2);
+  assert.ok((await get(`/order/${a}`)).text.includes('afternoon')); assert.ok(!(await get(`/order/${a}`)).text.includes('Edna Mall'));
+  assert.match((await get('/owner?status=confirmed', { cookie: boss })).text, /Sent automatically by email/); assert.ok(!(await get('/owner/settings', { cookie: boss })).text.includes('PPPP'));
+  // Not confirmed: what was typed as an address is not repeated. Pickup: the shop's address and hours.
+  const b = await paying(i.pid, 1, { email: 'b@example.com', method: 'delivery', address: 'Visit evil.example now' }); await prove(b, 'NOSUCH0001'); await until(() => mails.length === 3); assert.ok(!body(mails[2]!).join().includes('evil.example')); assert.match(mails[2]!.data, /Payment pending/);
+  const c = await paying(i.pid, 1, { email: 'c@example.com' }); papers.set('MAIL000003', {}); await prove(c, 'MAIL000003'); await until(() => mails.length === 4); assert.ok(body(mails[3]!)[0]!.includes('Pick up at: Bole, Test Building') && body(mails[3]!)[0]!.includes('9 to 6'));
+});
+test('email takes over when WhatsApp or Telegram refuses, and not when the chat works', async () => {
+  mailOn(); const n = mails.length, i = await add({ s0: '9' });
+  writeFileSync(`${dir}/whatsapp.json`, JSON.stringify({ id: '7654321', token: 'W'.repeat(60), template: 'medeb_order', lang: 'en', number: '', since: Date.now() - 1 }));
+  await post('/owner/settings', { cookie: boss, body: {} });
+  // The last test left WhatsApp resting after an expired token. Email waits ten minutes for it, then takes over.
+  const a = await paying(i.pid, 1, { contact: 'whatsapp', reach: '0915700001', email: 'w@example.com' }); papers.set('FALL000001', {}); await prove(a, 'FALL000001'); await new Promise((r) => setTimeout(r, 600)); assert.equal(mails.length, n, 'WhatsApp gets time to come back'); assert.match((await get('/owner?status=confirmed', { cookie: boss })).text, /has not been told yet/);
+  await run("UPDATE orders SET updated_at = updated_at - 700000 WHERE pid = ?", a); const w = JSON.parse(readFileSync(`${dir}/whatsapp.json`, 'utf8')); writeFileSync(`${dir}/whatsapp.json`, JSON.stringify({ ...w, since: 1 })); writeFileSync(`${dir}/email.json`, JSON.stringify({ ...JSON.parse(readFileSync(`${dir}/email.json`, 'utf8')), since: 1 }));
+  await until(() => mails.length === n + 1); assert.equal((await by(a)).told, 'email'); rmSync(`${dir}/whatsapp.json`);
+  // Telegram: works, then the customer blocks the bot.
+  mailOn(); writeFileSync(`${dir}/telegram.json`, JSON.stringify({ token: '12345:' + 'S'.repeat(35), chat: 7, bot: 'medeb_bot', since: Date.now() }));
+  const b = await paying(i.pid, 1, { email: 't@example.com' }); await run('UPDATE orders SET tg_chat = 88 WHERE pid = ?', b); papers.set('FALL000002', {}); const m = mails.length; await prove(b, 'FALL000002'); await until(async () => (await by(b)).told === 'telegram'); assert.equal(mails.length, m, 'no email when Telegram worked');
+  tgStatus = 403; await move(b, 'confirmed', 'done'); await until(() => mails.length === m + 1); tgStatus = 200; assert.equal((await by(b)).told, 'email'); assert.equal((await by(b)).tg_chat, null);
+  // An address that does not exist ends the matter; the shop sees it.
+  rmSync(`${dir}/telegram.json`); refuse = true; const c = await paying(i.pid, 1, { email: 'nobody@example.com' }); papers.set('FALL000003', {}); await prove(c, 'FALL000003'); await until(async () => (await by(c)).tg_due === 0); refuse = false; assert.equal((await by(c)).told, '');
+  rmSync(`${dir}/email.json`);
+});
+test('open pages can ask whether something changed, and learn nothing else', async () => {
+  const i = await add({ s0: '5' }), a = await paying(i.pid), ask = async (p: string, cookie?: string) => get(p, { cookie });
+  const [o, w, s] = [(await ask(`/live/order/${a}`)).text, (await ask('/owner/live', boss)).text, (await ask('/live/shop')).text]; assert.match(o, /^[\w-]{16}$/);
+  assert.ok((await ask(`/order/${a}`)).text.includes(`data-v="${o}"`)); assert.ok((await ask('/owner', boss)).text.includes(`data-v="${w}"`)); assert.ok((await ask('/shop')).text.includes(`data-v="${s}"`));
+  papers.set('LIVE000001', {}); await prove(a, 'LIVE000001'); assert.notEqual((await ask(`/live/order/${a}`)).text, o); assert.notEqual((await ask('/owner/live', boss)).text, w);
+  await paying(i.pid); assert.notEqual((await ask('/live/shop')).text, s, 'stock');
+  assert.equal((await ask('/owner/live')).status, 303); assert.equal((await ask(`/live/order/${randomId(22)}`)).status, 404); assert.match((await ask('/live/shop')).headers.get('cache-control')!, /no-store/);
+});
+
+const up = (over: Record<string, string> = {}, o: Opt = {}) => post('/sign-up', { ...o, body: { name: 'Selam', phone: `09${nextPhone++}`, password: 'blue-teff-9', ...over } });
+test('signing up: checked, never staff, one account per phone, then the place for the news, then the order', async () => {
+  const n = async () => (await row('SELECT count(*) AS n FROM users')).n, before = await n();
+  for (const over of [{ name: 'x' }, { phone: '+14155550100' }, { phone: '' }, { password: 'short' }, { password: '12345678' }, { password: '87654321' }, { password: 'abcdefgh' }, { phone: '0916000001', password: '916000001' }, { password: 'password1' }] as Record<string, string>[]) assert.equal((await up(over)).status, 400, JSON.stringify(over));
+  assert.equal(await n(), before);
+  const r = await up({ phone: '0916000002', role: 'staff', id: '1', tg_chat: '5', next: '/bag' }), c = sid(r); assert.equal(r.loc, '/account/notify?next=%2Fbag');
+  const u = await row("SELECT * FROM users WHERE phone = '+251916000002'"); assert.deepEqual([u.role, u.tg_chat, u.contact], ['customer', null, '']); assert.ok(!String(u.password).includes('blue-teff'));
+  for (const phone of ['0916000002', '+251 916 000 002', '0911999999']) { const again = await up({ phone, password: 'other-pass-77' }); assert.equal(again.status, 400); assert.match(again.text, /already has an account/); assert.deepEqual(again.headers.getSetCookie().filter((x) => x.startsWith('sid=')), []); }
+  const both = await Promise.all([up({ phone: '0916000003' }), up({ phone: '0916000003' })]); assert.deepEqual(both.map((x) => x.status).sort(), [303, 400]);
+  for (const next of ['https://evil.example', '//evil.example']) assert.equal((await up({ next })).loc, '/account/notify');
+  // No account: sent to sign up. No place for news: sent there. Only then an order.
+  const i = await add({ s0: '9' }), bag = `bag=${i.pid}.0.1`, body = { method: 'pickup', key: randomId(22), total: '900' };
+  assert.match((await get('/bag', { cookie: bag })).text, /\/sign-up\?next=%2Fbag/); assert.equal((await post('/order', { cookie: bag, body })).loc, '/sign-up?next=%2Fbag');
+  assert.match((await get('/bag', { cookie: `${c}; ${bag}` })).text, /\/account\/notify\?next=%2Fbag/); assert.equal((await post('/order', { cookie: `${c}; ${bag}`, body })).loc, '/account/notify?next=%2Fbag');
+  const news = (b: Record<string, string>, cookie = c) => post('/account/notify', { cookie, body: b });
+  for (const b of [{ contact: 'fax', reach: '@selam_t' }, { contact: 'call', reach: '1' }, { contact: 'telegram', reach: '' }, { contact: 'telegram', reach: 'a b' }, { contact: 'telegram', reach: 'x/../evil?y' }, { contact: 'telegram', reach: 'https://evil.example/selam' }, { contact: 'whatsapp', reach: '@selam_t' }, { contact: 'whatsapp', reach: '12' }, ...['a@b', 'a@b.com, c@d.com', 'a@b.com\nBcc: c@d.com', '<a@b.com>', 'a b@c.com', "a'@b.com"].map((email) => ({ contact: 'telegram', reach: '@selam_t', email }))]) assert.equal((await news(b)).status, 400, JSON.stringify(b));
+  assert.equal((await news({ contact: 'telegram', reach: 'https://t.me/Selam_T', email: 'selam@example.com', next: '/bag', role: 'staff' })).loc, '/bag');
+  assert.deepEqual([(await row("SELECT role, contact, reach, email FROM users WHERE phone = '+251916000002'"))], [{ role: 'customer', contact: 'telegram', reach: 'Selam_T', email: 'selam@example.com' }]);
+  const done = await post('/order', { cookie: `${c}; ${bag}`, body: { ...body, name: 'Somebody Else', phone: '0900000000', user_id: '1', reach: 'other_one' } }); assert.equal(done.loc, `/order/${body.key}`);
+  const o = await by(body.key); assert.deepEqual([o.name, o.phone, o.reach, o.email, o.user_id], ['Selam', '+251916000002', 'Selam_T', 'selam@example.com', u.id], 'from the account, not from the request');
+  assert.ok((await get('/account', { cookie: c })).text.includes(`/order/${body.key}`));
+  // A change of mind reaches the open order too.
+  await news({ contact: 'whatsapp', reach: '0915 777 123', email: '' }); assert.deepEqual([(await by(body.key)).contact, (await by(body.key)).reach], ['whatsapp', '+251915777123']);
+});
+test('a customer account opens nothing of the shop and nothing of other customers', async () => {
+  const i = await add({ s0: '9' }), a = await paying(i.pid), mine = buyerCookie, other = sid(await up()); await prove(a, 'PEEK000001');
+  for (const l of ['', '/am']) {
+    for (const p of ['/owner', '/owner/live', '/owner/items', '/owner/items/new', `/owner/items/${i.pid}`, '/owner/settings', `/owner/orders/${a}/proof`]) assert.equal((await get(l + p, { cookie: mine })).status, 404, l + p);
+    for (const p of ['/owner/items/new', `/owner/items/${i.pid}`, `/owner/items/${i.pid}/delete`, '/owner/settings', '/owner/money', `/owner/orders/${a}`, `/owner/orders/${a}/check`, `/owner/orders/${a}/refuse`, `/owner/orders/${a}/delete`, `/owner/orders/${a}/delivery`]) assert.equal((await post(l + p, { cookie: mine, body: { ...draft, from: 'new', to: 'confirmed', confirm: PW } })).status, 404, l + p);
+  }
+  assert.equal((await by(a)).status, 'new'); assert.equal((await post('/owner/items/new', { cookie: mine, body: { title: 'x'.repeat(60_000) } })).status, 413, 'no large uploads either');
+  await post(`/owner/items/${i.pid}/hide`, { cookie: boss }); assert.equal((await get(`/item/x-${i.pid}`, { cookie: mine })).status, 404);
+  assert.ok((await get('/account', { cookie: mine })).text.includes(a)); assert.ok(!(await get('/account', { cookie: other })).text.includes(a)); assert.ok(!(await get('/bag', { cookie: other })).text.includes(a));
+  assert.match((await get('/account', { cookie: mine })).headers.get('cache-control')!, /no-store/);
+  for (const p of ['/account', '/account/notify', '/account/live']) assert.match((await get(p)).loc, /^\/sign-in\?next=/); for (const p of ['/account/notify', '/account/password', '/account/telegram/off']) assert.match((await post(p)).loc, /^\/sign-in\?next=/);
+  // Signing in with a wish to open the shop tools ends on the own page, not in a circle.
+  await up({ phone: '0916000010' }); assert.equal((await post('/sign-in', { body: { id: '0916000010', password: 'blue-teff-9', next: '/owner' } })).loc, '/account'); assert.equal((await post('/sign-in', { body: { id: '0916000010', password: 'blue-teff-9', next: '/bag' } })).loc, '/bag');
+});
+test('connecting Telegram to the account: later orders arrive by themselves, only there, and it can be undone', async () => {
+  const link = () => writeFileSync(`${dir}/telegram.json`, JSON.stringify({ token: '12345:' + 'S'.repeat(35), chat: 7, bot: 'medeb_bot', since: Date.now() }), { mode: 0o600 });
+  const to = (chat: number) => told.map((x) => JSON.parse(x.body)).filter((x) => x.chat_id === chat).map((x) => x.text as string), say = (chat: number, text: string) => chats.push({ update_id: Date.now() + Math.random(), message: { text, chat: { id: chat, type: 'private' } } });
+  link(); const i = await add({ title: 'Trace shoes', s0: '9' }), c = sid(await up({ phone: '0916000020' })), other = sid(await up());
+  assert.equal((await post('/account/notify', { cookie: c, body: { contact: 'telegram', reach: '@trace_me', next: '/bag' } })).loc, '/account/notify?next=%2Fbag', 'one more press first');
+  const code = (x: string) => x.match(/medeb_bot\?start=([2-9a-zA-Z]{22})/)?.[1], page = (await get('/account', { cookie: c })).text, key = code(page)!; assert.ok(key); assert.equal(code((await get('/account/notify', { cookie: c })).text), key); assert.notEqual(code((await get('/account', { cookie: other })).text), key);
+  const first = (await order(`${i.pid}.0.1`, 900, {}, undefined, c)).loc.slice(7); assert.equal(code((await get(`/order/${first}`, { cookie: c })).text), key, 'the owner connects the account'); assert.equal(code((await get(`/order/${first}`)).text), first, 'somebody who only has the address does not see the account code');
+  const mark = (await get('/account/live', { cookie: c })).text; say(70, `/start ${key}`); await until(() => to(70).some((x) => x.includes('Connected')) && to(70).some((x) => x.includes('Trace shoes')));
+  assert.notEqual((await get('/account/live', { cookie: c })).text, mark); assert.match((await get('/account', { cookie: c })).text, /Telegram is connected/);
+  say(71, `/start ${key}`); await until(() => to(71).length); assert.ok(!to(71)[0]!.includes('Connected'), 'the code works once'); assert.equal((await row("SELECT tg_chat AS t FROM users WHERE phone = '+251916000020'")).t, 70);
+  const second = (await order(`${i.pid}.0.1`, 900, {}, undefined, c)).loc.slice(7); await until(() => to(70).some((x) => x.includes('Waiting for your payment') && x.includes(second))); papers.set('TRACE00001', {}); await prove(second, 'TRACE00001'); await until(async () => to(70).some((x) => x.includes('Confirmed') && x.includes(second)) && (await by(second)).told === 'telegram');
+  // A lost password: the link goes to that chat only, works once, and ends every session.
+  const says = async (phone: string) => { const r = await post('/forgot', { body: { phone } }); return [r.status, r.loc]; }; assert.deepEqual(await says('0916000020'), await says('0999999998')); assert.deepEqual(await says('0911999999'), [303, '/sign-in?ok=forgot']);
+  await until(() => to(70).some((x) => x.includes('/reset/'))); const reset = to(70).find((x) => x.includes('/reset/'))!.match(/\/reset\/[\w-]{43}/)![0]; assert.equal(told.filter((x) => x.body.includes('/reset/')).length, 1, 'nothing for strangers or staff');
+  assert.equal((await get(reset)).status, 200); assert.ok(!(await all<{ h: string | null }>('SELECT reset_hash AS h FROM users')).some((x) => x.h && reset.includes(x.h)), 'hashed at rest');
+  assert.equal((await post(reset, { body: { password: '12345678' } })).status, 400); const used = await Promise.all([1, 2].map(() => post(reset, { body: { password: 'green-teff-8' } }))); assert.equal(used.filter((x) => x.loc.includes('ok=password')).length, 1);
+  assert.match((await get(reset)).loc, /oldlink/); assert.match((await get(`/reset/${'A'.repeat(43)}`)).loc, /oldlink/); assert.equal((await get('/account', { cookie: c })).status, 303);
+  const fresh = sid(await post('/sign-in', { body: { id: '0916000020', password: 'green-teff-8' } })); assert.equal((await get('/account', { cookie: fresh })).status, 200);
+  await post('/account/telegram/off', { cookie: fresh }); const n = to(70).length; await move(second, 'confirmed', 'done'); await new Promise((r) => setTimeout(r, 700)); assert.equal(to(70).length, n, 'silent after disconnecting');
+  // Too old a link is dead.
+  await run("UPDATE users SET tg_chat = 72 WHERE phone = '+251916000020'"); await post('/forgot', { body: { phone: '0916000020' } }); await until(() => to(72).some((x) => x.includes('/reset/'))); await run("UPDATE users SET reset_until = 1 WHERE phone = '+251916000020'"); assert.match((await get(to(72).at(-1)!.match(/\/reset\/[\w-]{43}/)![0])).loc, /oldlink/);
+  rmSync(`${dir}/telegram.json`);
+});
+test('two customers, one last piece: only one gets it', async () => {
+  for (let round = 0; round < 5; round++) {
+    const i = await add({ s0: '1', s3: '' }), who = await Promise.all(Array.from({ length: 8 }, () => buyer())), got = await Promise.all(who.map((c) => order(`${i.pid}.0.1`, 900, {}, undefined, c)));
+    assert.deepEqual([got.filter((r) => r.status === 303).length, await left(i.id)], [1, 0]);
+  }
+});
+test('search finds words in both languages, parts of words and any order', async () => {
+  await add({ title: 'Wool/linen Coat ÉCRU', description: 'የሐበሻ ቀሚስ፣ ጥጥ' });
+  for (const q of ['linen', 'wool', 'lin', 'coat wool', 'COAT', 'écru', 'ቀሚስ', 'የሐበሻ', 'ጥጥ']) assert.ok((await get(`/shop?q=${encodeURIComponent(q)}`)).text.includes('Wool/linen Coat'), q);
+  for (const q of ['inen', 'coat silk', "'", '\\', "coat' | 'shoes", ':*', '!coat']) { const r = await get(`/shop?q=${encodeURIComponent(q)}`); assert.equal(r.status, 200, q); if (q !== '!coat') assert.ok(!r.text.includes('Wool/linen Coat'), q); }
+});
+test('every page works in both languages', async () => {
+  for (const l of ['', '/am']) for (const p of ['/shop', '/shop/women', '/shop/shoes', '/bag', '/saved', '/about', '/ordering', '/faq', '/terms', '/privacy', '/sign-in', '/sign-up', '/forgot', '/account', '/account/notify', '/account/orders', '/account/payments', '/account/security', '/account/preferences', '/owner', '/owner?status=done', '/owner/items', '/owner/items/new', '/owner/items/new?category=bags', '/owner/settings']) {
+    const r = await get(l + p, { cookie: /^\/(owner|account)/.test(p) ? boss : undefined });
+    assert.equal(r.status, 200, l + p);
+    assert.match(r.text, l ? /<html lang="am"(?: data-theme="(?:light|dark)")?>/ : /<html lang="en"(?: data-theme="(?:light|dark)")?>/);
+  }
+});

@@ -1,0 +1,655 @@
+import { randomBytes } from 'node:crypto';
+import { Hono } from 'hono';
+import { getCookie } from 'hono/cookie';
+import { html } from 'hono/html';
+import { awardCoins, qualifyReferral, recordReferral, rewardConfig } from '../rewards.ts';
+import { checkPassword, endSessions, hashPassword, me, needAccount, phoneNumber, randomId, sha, signIn, signOut, weakPassword } from '../auth.ts';
+import { mergeSaved, readSaved, writeSaved } from '../bag.ts';
+import { config } from '../config.ts';
+import type { C, Env, User } from '../context.ts';
+import { all, one, run, tx } from '../db.ts';
+import { ago, dayText, href, money, t as say, type Lang } from '../i18n.ts';
+import { accountMark } from '../live.ts';
+import { emailAddress, readMail, sendMail } from '../mail.ts';
+import { readLink, stateKey, telegram } from '../notify.ts';
+import { CONTACTS, markAllNotifsRead, markOrderRead, ordersOf } from '../orders.ts';
+import { BadPhoto, MAX_AVATAR_BYTES, dropAvatar, storeAvatar } from '../photos.ts';
+import { HOUR, MIN, clearLimit, clientIp, limit, localPath } from '../security.ts';
+import { localPhone, oneLine, settings, str } from '../shop.ts';
+import { crumbs, field, icon, page, verifiedBadge, view, type V } from '../views/layout.ts';
+
+/** Signing up, signing in, and where somebody wants to hear about their orders. */
+export const account = new Hono<Env>();
+const PW_MIN = 8;
+
+/** The way to an order: an account, then where the news goes, then paying. */
+export const steps = (v: V, now: 1 | 2 | 3) => html`<ol class="steps" aria-label="${v.t('stepsName')}">${(['step1', 'step2', 'step3'] as const).map((k, n) => html`<li ${n + 1 === now ? 'aria-current=step' : ''} ${n + 1 < now ? 'class=past' : ''}><b>${n + 1 < now ? icon('check') : n + 1}</b>${v.t(k)}</li>`)}</ol>`;
+const withNext = (path: string, next: string) => (next ? `${path}?next=${encodeURIComponent(next)}` : path);
+const nextOf = (x: string | undefined) => localPath(x, '');
+/** Customers are never sent on to the shop tools, and staff land there. */
+const landing = (v: V, who: Pick<User, 'role'>, next: string) => (who.role === 'staff' ? next || v.u('/owner') : next && !/^(\/am)?\/owner\b/i.test(next) ? next : v.u('/account'));
+
+function signInPage(c: C, o: { next: string; id?: string; error?: boolean }) {
+  const v = view(c), { t, u } = v;
+  return page(c, { title: t('signIn'), path: '/sign-in', body: html`<div class="panel"><h1>${t('signIn')}</h1>${o.error ? html`<p class="alert" role="alert">${t('errSignIn')}</p>` : ''}
+<form method="post" action="${u('/sign-in')}" class="stack"><input type="hidden" name="next" value="${o.next}">
+${field(v, { name: 'id', label: t('phone'), value: o.id, type: 'tel', required: true, attrs: 'autocomplete="username" maxlength="20"' })}
+${field(v, { name: 'password', label: t('password'), type: 'password', required: true, attrs: 'autocomplete="current-password" maxlength="200"' })}
+<button class="btn main">${t('signIn')}</button></form>
+<p class="after"><a href="${u('/forgot')}">${t('forgot')}</a></p><p class="after">${t('noAccount')} <a href="${withNext(u('/sign-up'), o.next)}">${t('signUp')}</a></p></div>` }, o.error ? 401 : 200);
+}
+account.get('/sign-in', (c) => {
+  const v = view(c), next = nextOf(c.req.query('next')), who = c.get('account');
+  return who ? c.redirect(landing(v, who, next), 302) : signInPage(c, { next });
+});
+account.post('/sign-in', async (c) => {
+  const v = view(c), f = await c.req.formData(), id = str(f, 'id', 40).trim(), next = nextOf(str(f, 'next', 300)), key = phoneNumber(id) ?? id;
+  limit(`login-ip:${clientIp(c)}`, 30, 15 * MIN);
+  limit(`login:${sha(key)}`, 8, 15 * MIN);
+  const row = await one<Pick<User, 'id' | 'role'> & { password: string }>('SELECT id, role, password FROM users WHERE phone = ?', key);
+  if (!(await checkPassword(str(f, 'password', 201), row?.password)) || !row) return signInPage(c, { next, id, error: true });
+  clearLimit(`login:${sha(key)}`);
+  await signIn(c, row.id);
+  const guestSaved = readSaved(c);
+  if (guestSaved.length) { await mergeSaved(row.id, guestSaved); writeSaved(c, []); }
+  return c.redirect(landing(v, row, next), 303);
+});
+account.post('/sign-out', async (c) => { await signOut(c); return c.redirect(view(c).u('/'), 303); });
+
+function signUpPage(c: C, next: string, val: { name?: string; phone?: string } = {}, e: Record<string, string> = {}) {
+  const v = view(c), { t, u } = v;
+  return page(c, { title: t('signUp'), path: '/sign-up', body: html`<div class="panel">${steps(v, 1)}<h1>${t('signUp')}</h1><p class="soft">${t('signUpNote')}</p>
+<form method="post" action="${u('/sign-up')}" class="stack"><input type="hidden" name="next" value="${next}">
+<div class="hp-field" aria-hidden="true"><label for="f-web">Website</label><input id="f-web" name="website" tabindex="-1" autocomplete="off"></div>
+${field(v, { name: 'name', label: t('name'), value: val.name, error: e.name, required: true, attrs: 'autocomplete="name" maxlength="50"' })}
+${field(v, { name: 'phone', label: t('phone'), value: val.phone, error: e.phone, hint: t('phoneHint'), type: 'tel', required: true, attrs: 'autocomplete="username" maxlength="20"' })}
+${field(v, { name: 'password', label: t('password'), error: e.password, hint: t('passwordHint8'), type: 'password', required: true, attrs: `autocomplete="new-password" minlength="${PW_MIN}" maxlength="200"` })}
+<button class="btn main">${t('signUp')}</button></form>
+<p class="after">${t('haveAccount')} <a href="${withNext(u('/sign-in'), next)}">${t('signIn')}</a></p></div>` }, Object.keys(e).length ? 400 : 200);
+}
+account.get('/sign-up', (c) => {
+  const v = view(c), next = nextOf(c.req.query('next')), who = c.get('account');
+  return who ? c.redirect(landing(v, who, next), 302) : signUpPage(c, next);
+});
+account.post('/sign-up', async (c) => {
+  const v = view(c), f = await c.req.formData(), next = nextOf(str(f, 'next', 300)), e: Record<string, string> = {};
+  const name = oneLine(str(f, 'name', 80)), typed = str(f, 'phone', 30).trim(), phone = phoneNumber(typed), pw = str(f, 'password', 201);
+  limit(`signup:${clientIp(c)}`, 30, HOUR); // many phones share one address here
+  if (str(f, 'website', 40)) return c.redirect(v.u('/sign-in'), 303); // honeypot caught a bot
+  if (name.length < 2 || name.length > 50) e.name = 'errName';
+  if (!phone) e.phone = 'errPhone';
+  if (weakPassword(pw, [name, phone?.slice(4) ?? null], PW_MIN)) e.password = 'errPassword8';
+  if (!Object.keys(e).length) {
+    // Everybody who signs up is a customer. The role is never read from the form.
+    const refCode = randomId(6).toUpperCase();
+    const made = await one<{ id: number }>("INSERT INTO users (role, name, phone, password, ref_code, created_at) VALUES ('customer', ?, ?, ?, ?, ?) ON CONFLICT (phone) DO NOTHING RETURNING id", name, phone, await hashPassword(pw), refCode, Date.now());
+    if (made) {
+      await signIn(c, made.id);
+      const guestSaved = readSaved(c);
+      if (guestSaved.length) { await mergeSaved(made.id, guestSaved); writeSaved(c, []); }
+      const refCookie = getCookie(c, 'ref');
+      if (refCookie) await recordReferral(refCookie, made.id).catch(() => {});
+      const rcfg = await rewardConfig().catch(() => null);
+      if (rcfg && rcfg.signupCoins > 0) await awardCoins(made.id, rcfg.signupCoins, 'signup', 'welcome', 'Sign-up welcome bonus').catch(() => {});
+      return c.redirect(withNext(v.u('/welcome'), next), 303);
+    }
+    e.phone = 'errTaken';
+  }
+  return signUpPage(c, next, { name, phone: typed }, e);
+});
+
+/** A lost password: the way back goes to the Telegram chat that the account is connected to. The page says the same whether or not there is one. */
+account.get('/forgot', (c) => {
+  const v = view(c), { t, u } = v;
+  return page(c, { title: t('forgot'), path: '/forgot', body: html`<div class="panel"><h1>${t('forgot')}</h1><p>${t('forgotNote')}</p><form method="post" action="${u('/forgot')}" class="stack">${field(v, { name: 'phone', label: t('phone'), type: 'tel', required: true, attrs: 'autocomplete="username" maxlength="20"' })}<button class="btn main">${t('forgotBtn')}</button></form></div>` });
+});
+async function sendReset(phone: string, lang: Lang) {
+  const tg = readLink(), token = randomBytes(32).toString('base64url');
+  if (!tg) return;
+  const who = await one<{ tg_chat: number }>("UPDATE users SET reset_hash = ?, reset_until = ? WHERE phone = ? AND role = 'customer' AND tg_chat IS NOT NULL RETURNING tg_chat", sha(token), Date.now() + 30 * MIN, phone);
+  if (who) await telegram(tg.token, 'sendMessage', { chat_id: who.tg_chat, text: `${say(lang, 'resetText')}\n\n${config.origin}${href(lang, `/reset/${token}`)}`, link_preview_options: { is_disabled: true } });
+}
+account.post('/forgot', async (c) => {
+  const v = view(c), phone = phoneNumber(str(await c.req.formData(), 'phone', 30));
+  limit(`forgot-ip:${clientIp(c)}`, 20, HOUR);
+  if (phone) {
+    limit(`forgot:${sha(phone)}`, 3, HOUR);
+    sendReset(phone, v.lang).catch(() => console.error(new Date().toISOString(), 'a password link was not sent')); // not waited for, so the time says nothing either
+  }
+  return c.redirect(v.u('/sign-in?ok=forgot'), 303);
+});
+const resetUser = (token: string) => one<{ id: number; name: string; phone: string }>("SELECT id, name, phone FROM users WHERE reset_hash = ? AND reset_until > ? AND role = 'customer'", sha(token), Date.now());
+function resetPage(c: C, token: string, error?: string) {
+  const v = view(c), { t, u } = v;
+  c.header('Referrer-Policy', 'same-origin');
+  c.header('Cache-Control', 'no-store');
+  return page(c, { title: t('newPassword'), path: '/forgot', body: html`<div class="panel"><h1>${t('newPassword')}</h1><form method="post" action="${u(`/reset/${token}`)}" class="stack">${field(v, { name: 'password', label: t('newPassword'), hint: t('passwordHint8'), error, type: 'password', required: true, attrs: `autocomplete="new-password" minlength="${PW_MIN}" maxlength="200"` })}<button class="btn main">${t('saveChanges')}</button></form></div>` }, error ? 400 : 200);
+}
+account.get('/reset/:token{[\\w-]{43}}', async (c) => {
+  limit(`reset:${clientIp(c)}`, 30, HOUR);
+  return (await resetUser(c.req.param('token'))) ? resetPage(c, c.req.param('token')) : c.redirect(view(c).u('/forgot?ok=oldlink'), 303);
+});
+account.post('/reset/:token{[\\w-]{43}}', async (c) => {
+  const v = view(c), token = c.req.param('token'), pw = str(await c.req.formData(), 'password', 201);
+  limit(`reset:${clientIp(c)}`, 30, HOUR);
+  const who = await resetUser(token);
+  if (!who) return c.redirect(v.u('/forgot?ok=oldlink'), 303);
+  if (weakPassword(pw, [who.name, who.phone.slice(4)], PW_MIN)) return resetPage(c, token, 'errPassword8');
+  // The link works once, also when it is used twice at the same moment.
+  if (!(await run("UPDATE users SET password = ?, reset_hash = NULL, reset_until = 0 WHERE id = ? AND reset_hash = ?", await hashPassword(pw), who.id, sha(token))).changes) return c.redirect(v.u('/forgot?ok=oldlink'), 303);
+  await endSessions(who.id);
+  clearLimit(`login:${sha(who.phone)}`);
+  return c.redirect(v.u('/sign-in?ok=password'), 303);
+});
+
+account.use('/account', needAccount);
+account.use('/account/*', needAccount);
+account.use('/welcome', needAccount);
+account.use('/welcome/*', needAccount);
+
+const PERSONAS = ['student', 'teacher', 'pro', 'business', 'creator', 'shopper', 'other'] as const;
+const SOURCES = ['telegram', 'tiktok', 'instagram', 'friend', 'google', 'walkin', 'other'] as const;
+const PREFS = ['women', 'men', 'both'] as const;
+
+account.get('/welcome', (c) => {
+  const v = view(c), { t, u } = v, who = me(c), next = nextOf(c.req.query('next'));
+  return page(c, {
+    title: t('onbTitle'),
+    path: '/welcome',
+    body: html`<div class="panel wide-panel onb-card">
+      ${steps(v, 1)}
+      <h1>${t('onbTitle')}</h1>
+      <p class="soft">${t('onbSub')}</p>
+      <form method="post" action="${u('/welcome')}" class="stack onb-form">
+        <input type="hidden" name="next" value="${next}">
+        <fieldset class="plainset"><legend>${t('onbQ1')}</legend>
+          <div class="onb-pills">${PERSONAS.map((k) => html`<label class="onb-pill"><input type="radio" name="persona" value="${k}" ${who.persona === k ? 'checked' : ''}><span>${t(`p_${k}`)}</span></label>`)}</div>
+        </fieldset>
+        <fieldset class="plainset"><legend>${t('onbQ2')}</legend>
+          <div class="onb-pills">${SOURCES.map((k) => html`<label class="onb-pill"><input type="radio" name="source" value="${k}" ${who.source === k ? 'checked' : ''}><span>${t(`s_${k}`)}</span></label>`)}</div>
+        </fieldset>
+        <fieldset class="plainset"><legend>${t('onbQ3')}</legend>
+          <div class="onb-pills is-3">${PREFS.map((k) => html`<label class="onb-pill"><input type="radio" name="shop_pref" value="${k}" ${(who.shop_pref || 'both') === k ? 'checked' : ''}><span>${t(`sp_${k}`)}</span></label>`)}</div>
+        </fieldset>
+        <div class="acts onb-acts">
+          <button type="submit" class="btn main">${t('onbFinish')} ${icon('arrow')}</button>
+          <a class="link" href="${withNext(u('/account/notify'), next)}">${t('onbSkip')}</a>
+        </div>
+      </form>
+    </div>`,
+  });
+});
+
+account.post('/welcome', async (c) => {
+  const f = await c.req.formData(), who = me(c), v = view(c), next = nextOf(str(f, 'next', 300));
+  const persona = PERSONAS.find((k) => k === str(f, 'persona', 20)) ?? '';
+  const source = SOURCES.find((k) => k === str(f, 'source', 20)) ?? '';
+  const pref = PREFS.find((k) => k === str(f, 'shop_pref', 10)) ?? 'both';
+  await run('UPDATE users SET persona = ?, source = ?, shop_pref = ?, onboarded_at = ? WHERE id = ?', persona, source, pref, Date.now(), who.id);
+  return c.redirect(withNext(v.u('/welcome/done'), next), 303);
+});
+
+account.get('/welcome/done', (c) => {
+  const v = view(c), { t, u } = v, who = me(c), next = nextOf(c.req.query('next'));
+  const target = next ? withNext(u('/account/notify'), next) : u(who.shop_pref === 'men' || who.shop_pref === 'women' ? `/shop/${who.shop_pref}` : '/shop');
+  return page(c, {
+    title: t('welHead', { brand: config.name, name: who.name }),
+    path: '/welcome/done',
+    body: html`<div class="wel-stage" data-welcome>
+      <span class="wel-ring r1" aria-hidden="true"></span>
+      <span class="wel-ring r2" aria-hidden="true"></span>
+      <div class="wel-card">
+        <div class="wel-badge" aria-hidden="true">${icon('check')}</div>
+        <h1>${t('welHead', { brand: config.name, name: who.name })}</h1>
+        <p>${t('welSub')}</p>
+        <div class="wel-chips">
+          ${who.persona ? html`<span class="wel-chip">${t(`p_${who.persona}` as Parameters<typeof t>[0])}</span>` : ''}
+          ${who.shop_pref ? html`<span class="wel-chip">${t(`sp_${who.shop_pref}` as Parameters<typeof t>[0])}</span>` : ''}
+        </div>
+        <a class="btn main wel-cta" href="${target}">${t('welGo')} ${icon('arrow')}</a>
+      </div>
+    </div>`,
+  });
+});
+
+/** Free 6-digit Email OTP verification via configured Gmail SMTP. */
+account.post('/account/verify/email', async (c) => {
+  const v = view(c), who = me(c), mail = readMail();
+  if (!mail || !who.email) return c.redirect(v.u('/account'), 303);
+  limit(`ver-email:${who.id}`, 5, HOUR);
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  await run("UPDATE users SET verify_hash = ?, verify_until = ?, verify_kind = 'email' WHERE id = ?", sha(code), Date.now() + 10 * MIN, who.id);
+  await sendMail(mail, who.email, `${config.name} verification code: ${code}`, `Your ${config.name} verification code is ${code}. It expires in 10 minutes.`, `<p>Your <b>${config.name}</b> verification code is:</p><h1>${code}</h1><p>Expires in 10 minutes.</p>`).catch(() => {});
+  return c.redirect(v.u('/account?ok=codesent'), 303);
+});
+account.post('/account/verify/email/check', async (c) => {
+  const v = view(c), who = me(c), code = str(await c.req.formData(), 'code', 10).replace(/\D/g, '');
+  limit(`ver-check:${who.id}`, 10, 15 * MIN);
+  const hit = code.length === 6 ? await one<{ id: number }>("UPDATE users SET email_verified_at = ?, verify_hash = NULL, verify_until = 0, verify_kind = '' WHERE id = ? AND verify_kind = 'email' AND verify_hash = ? AND verify_until > ? RETURNING id", Date.now(), who.id, sha(code), Date.now()) : undefined;
+  if (hit) await qualifyReferral(hit.id).catch(() => {});
+  return c.redirect(v.u(`/account?ok=${hit ? 'verified' : 'badcode'}`), 303);
+});
+
+/** A username or a link to it. Only these characters, because the shop opens a link made from it. */
+const tgName = (x: string) => x.match(/^(?:@|(?:https?:\/\/)?t\.me\/)?([A-Za-z]\w{4,31})$/)?.[1] ?? null;
+/** WhatsApp may be on a number from any country, written with + or 00. */
+const waNumber = (x: string) => phoneNumber(x) ?? x.replace(/[\s()-]/g, '').replace(/^00/, '+').match(/^\+[1-9]\d{7,14}$/)?.[0] ?? null;
+/** The one-time code that connects a Telegram chat to this account. Shown only to its owner. */
+export const tgKey = async (who: User) => (await one<{ k: string }>('UPDATE users SET tg_key = coalesce(tg_key, ?) WHERE id = ? RETURNING tg_key AS k', randomId(22), who.id))!.k;
+/** The button that opens the bot, or the news that it is connected. Nothing when the shop has no bot. */
+async function tgBox(v: V, who: User) {
+  const bot = readLink()?.bot, { t } = v;
+  if (who.contact !== 'telegram' || !bot) return '';
+  if (who.tg_chat !== null) return html`<div class="notice linked"><p><b>${t('tgJoinedHere')}</b></p><form method="post" action="${v.u('/account/telegram/off')}"><button class="link">${t('tgOffBtn')}</button></form></div>`;
+  return html`<div class="notice"><p>${t('tgWhy')}</p><a class="btn main wide" href="https://t.me/${bot}?start=${await tgKey(who)}" target="_blank" rel="noopener noreferrer">${icon('telegram')}${t('tgJoin')}</a><p class="hint">${t('tgJoinNote')}</p></div>`;
+}
+const reachText = (v: V, who: User) => (who.contact ? `${v.t(`c_${who.contact}`)}: ${who.contact === 'telegram' ? `@${who.reach}` : localPhone(who.reach)}` : '');
+
+type AcctTab = 'profile' | 'security' | 'orders' | 'payments' | 'notify' | 'preferences';
+const memberDate = (lang: Lang, ts: number) => new Intl.DateTimeFormat(lang === 'am' ? 'am-ET-u-ca-ethiopic' : 'en-GB', { month: 'short', year: 'numeric', timeZone: 'Africa/Addis_Ababa' }).format(new Date(ts));
+const initialsOf = (name: string) => {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return 'U';
+  const a = [...parts[0]!][0] ?? 'U';
+  const b = parts.length > 1 ? ([...parts.at(-1)!][0] ?? '') : '';
+  return (a + b).toUpperCase();
+};
+
+async function accountShell(c: C, active: AcctTab, title: string, path: string, body: unknown, opts: { live?: boolean; status?: 200 | 400 } = {}) {
+  const v = view(c), { t, u } = v, who = me(c);
+  const [orderList, mark] = await Promise.all([ordersOf(who.id, 50), opts.live ? accountMark(who.id) : Promise.resolve('')]);
+  const savedCount = c.get('saved').length;
+  const pendingPay = orderList.filter((o) => o.status === 'new' && (!o.proof_at || o.refused)).length;
+  const navItems: { id: AcctTab | 'saved' | 'owner'; href: string; label: string; ico: string; badge?: number; warn?: boolean }[] = [
+    { id: 'profile', href: '/account', label: t('acctProfile'), ico: 'user' },
+    { id: 'security', href: '/account/security', label: t('acctMine'), ico: 'lock' },
+    { id: 'orders', href: '/account/orders', label: t('orders'), ico: 'box', badge: orderList.length || undefined },
+    { id: 'payments', href: '/account/payments', label: t('acctPayments'), ico: 'card', badge: pendingPay || undefined, warn: pendingPay > 0 },
+    { id: 'notify', href: '/account/notify', label: t('acctNotify'), ico: 'bell' },
+    { id: 'preferences', href: '/account/preferences', label: t('acctPrefs'), ico: 'sliders' },
+    { id: 'saved', href: '/saved', label: t('saved'), ico: 'heart', badge: savedCount || undefined },
+    { id: 'rewards' as AcctTab, href: '/rewards', label: t('rwTitle'), ico: 'star', badge: who.coins || undefined },
+    ...(who.role === 'staff' ? [{ id: 'owner' as const, href: '/owner', label: t('shopPanel'), ico: 'store' }] : []),
+  ];
+  const trail = active === 'profile'
+    ? [{ name: t('home'), path: '/' }, { name: t('accountShort') }]
+    : [{ name: t('home'), path: '/' }, { name: t('accountShort'), path: '/account' }, { name: title }];
+  return page(c, {
+    title,
+    path,
+    live: opts.live ? ['/account/live', mark, 4] : undefined,
+    body: html`<div class="wrap acct-page">${crumbs(v, trail)}
+<div class="acct-layout${active === 'profile' ? ' is-hub' : ' is-sub'}">
+  <aside class="acct-side" aria-label="${t('account')}">
+    <div class="acct-profile-card">
+      <div class="acct-avatar-ring" aria-hidden="true">${who.avatar ? html`<img class="acct-avatar-img" src="/avatar/${who.avatar}" width="64" height="64" alt="">` : html`<span class="acct-avatar">${initialsOf(who.name)}</span>`}</div>
+      <div class="acct-id">
+        <b class="acct-name-row">${who.name}${who.verified_buyer ? html` ${verifiedBadge(t('verBuyerBadge'))}` : ''}</b>
+        <span>${localPhone(who.phone)}</span>
+        <div class="acct-badges-row">
+          <span class="acct-role${who.role === 'staff' ? ' is-staff' : ''}">${t(who.role === 'staff' ? 'acctStaff' : 'acctMember')}</span>
+          ${who.verified_buyer || who.phone_verified_at || who.email_verified_at ? html`<span class="ver-pill is-ok">${icon('check')}${t(who.verified_buyer ? 'verBuyerBadge' : 'verBadge')}</span>` : html`<span class="ver-pill">${t('verUnverified')}</span>`}
+        </div>
+      </div>
+    </div>
+    <nav class="acct-nav" aria-label="${t('account')}">
+      <ul>
+        ${navItems.map((it) => html`<li><a class="acct-link${it.id === active ? ' on' : ''}" href="${u(it.href)}"${it.id === active ? html` aria-current="page"` : ''}>
+          <span class="acct-ico">${icon(it.ico)}</span>
+          <span class="acct-lbl">${it.label}</span>
+          ${it.badge ? html`<b class="acct-badge${it.warn ? ' is-warn' : ''}">${it.badge}</b>` : ''}
+          <span class="acct-chev" aria-hidden="true">${icon('chevron')}</span>
+        </a></li>`)}
+      </ul>
+      <form method="post" action="${u('/sign-out')}" class="acct-logout-form">
+        <button type="submit" class="acct-link is-danger">
+          <span class="acct-ico">${icon('logout')}</span>
+          <span class="acct-lbl">${t('signOut')}</span>
+        </button>
+      </form>
+    </nav>
+  </aside>
+  <section class="acct-content" data-part>
+    ${active !== 'profile' ? html`<a class="acct-back" href="${u('/account')}">${icon('chevron')}<span>${t('acctBack')}</span></a>` : ''}
+    ${body}
+  </section>
+</div></div>`,
+  }, opts.status ?? 200);
+}
+
+type News = { contact: string; reach: string; email: string };
+async function notifyPage(c: C, next: string, val: News, e: Record<string, string> = {}) {
+  const v = view(c), { t, u } = v, who = me(c), bad = Object.keys(e).length > 0, saved = !!who.contact && !bad;
+  const content = html`<div class="acct-card">${next ? steps(v, 2) : ''}
+    <div class="acct-card-head"><h1>${t('newsHead')}</h1><p>${t('newsNote')}</p></div>
+    ${saved ? await tgBox(v, who) : ''}
+    ${saved && next ? html`<a class="btn ${who.contact === 'telegram' && who.tg_chat === null && readLink() ? '' : 'main'} wide" href="${next}">${t('goOn')} ${icon('arrow')}</a>` : ''}
+    ${saved ? html`<p class="acct-meta-line">${reachText(v, who)}${who.email ? ` · ${who.email}` : ''}</p>` : ''}
+    <details class="fold" ${saved ? '' : 'open'}><summary ${saved ? '' : 'hidden'}>${t('change')}</summary><form method="post" action="${u('/account/notify')}" class="stack"><input type="hidden" name="next" value="${next}">
+      <fieldset class="plainset"><legend>${t('contact')}</legend>${CONTACTS.map((k) => html`<label class="check"><input type="radio" name="contact" value="${k}" required ${(val.contact || 'telegram') === k ? 'checked' : ''}> ${icon(k)} ${t(`c_${k}`)}</label>`)}${e.contact ? html`<p class="err">${t('errChoose')}</p>` : ''}</fieldset>
+      ${field(v, { name: 'reach', label: t('reach'), value: val.reach, error: e.reach, hint: t('reachHint'), required: true, attrs: 'maxlength="60" autocapitalize="none" autocomplete="off" spellcheck="false"' })}
+      ${field(v, { name: 'email', label: t('email'), value: val.email, error: e.email, hint: t('emailHint'), type: 'email', attrs: 'autocomplete="email" maxlength="120"' })}
+      <button class="btn ${saved ? '' : 'main'} wide">${t(saved ? 'saveChanges' : 'saveGoOn')}</button></form></details>
+  </div>`;
+  return accountShell(c, 'notify', t('acctNotify'), '/account/notify', content, { live: !bad, status: bad ? 400 : 200 });
+}
+account.get('/account/notify', (c) => {
+  const who = me(c);
+  return notifyPage(c, nextOf(c.req.query('next')), { contact: who.contact, reach: who.contact === 'telegram' ? `@${who.reach}` : localPhone(who.reach), email: who.email });
+});
+account.post('/account/notify', async (c) => {
+  const v = view(c), who = me(c), f = await c.req.formData(), next = nextOf(str(f, 'next', 300)), e: Record<string, string> = {};
+  limit(`news:${who.id}`, 30, HOUR);
+  const val = { contact: str(f, 'contact', 10), reach: str(f, 'reach', 80).trim(), email: str(f, 'email', 130).trim() };
+  const contact = CONTACTS.find((k) => k === val.contact), reach = contact === 'whatsapp' ? waNumber(val.reach) : tgName(val.reach), email = val.email ? emailAddress(val.email) : '';
+  if (!contact) e.contact = 'errChoose';
+  else if (!reach) e.reach = contact === 'whatsapp' ? 'errReachWa' : 'errReachTg';
+  if (email === null) e.email = 'errEmail';
+  if (Object.keys(e).length) return notifyPage(c, next, val, e);
+  await tx(async () => {
+    await run("UPDATE users SET contact = ?1, reach = ?2, email = ?3, tg_chat = CASE WHEN ?1 = 'telegram' THEN tg_chat END WHERE id = ?4", contact!, reach, email, who.id);
+    await run("UPDATE orders SET contact = ?1, reach = ?2, email = ?3, tg_chat = CASE WHEN ?1 = 'telegram' THEN tg_chat END WHERE user_id = ?4 AND status IN ('new', 'confirmed')", contact!, reach, email, who.id);
+  });
+  const join = contact === 'telegram' && who.tg_chat === null && readLink();
+  return c.redirect(join ? withNext(v.u('/account/notify'), next) : next || v.u('/account/notify?ok=changed'), 303);
+});
+account.post('/account/telegram/off', async (c) => {
+  const who = me(c);
+  await tx(async () => {
+    await run('UPDATE users SET tg_chat = NULL WHERE id = ?', who.id);
+    await run('UPDATE orders SET tg_chat = NULL WHERE user_id = ?', who.id);
+  });
+  return c.redirect(view(c).u('/account/notify?ok=changed'), 303);
+});
+account.get('/account/live', async (c) => c.text(await accountMark(me(c).id), 200, { 'Cache-Control': 'no-store' }));
+
+/** Mark one notification (order) as read or mark all read (persisted in Postgres across PC & phone). */
+account.post('/account/notifications/read', async (c) => {
+  const who = me(c), f = await c.req.formData(), id = Number(str(f, 'order_id', 16));
+  const back = localPath(str(f, 'back', 200), '/account');
+  if (Number.isInteger(id) && id > 0) {
+    const allowed = who.role === 'staff' || !!(await one('SELECT 1 FROM orders WHERE id = ? AND user_id = ?', id, who.id));
+    if (allowed) await markOrderRead(who.id, id);
+  }
+  if ((c.req.header('accept') || '').includes('application/json')) return c.json({ ok: true, id });
+  return c.redirect(view(c).u(back), 303);
+});
+account.post('/account/notifications/read-all', async (c) => {
+  const who = me(c), f = await c.req.formData();
+  const back = localPath(str(f, 'back', 200), '/account');
+  await markAllNotifsRead(who.id);
+  if ((c.req.header('accept') || '').includes('application/json')) return c.json({ ok: true });
+  return c.redirect(view(c).u(back), 303);
+});
+
+/** Profile tab (/account): summary stats, member since, completeness bar + editable name & email. */
+async function profilePage(c: C, val?: { name: string; email: string }, e: Record<string, string> = {}) {
+  const v = view(c), { t, u } = v, who = me(c);
+  const [orders, meta] = await Promise.all([
+    ordersOf(who.id, 100),
+    one<{ created_at: number }>('SELECT created_at FROM users WHERE id = ?', who.id),
+  ]);
+  const savedCount = c.get('saved').length, bagCount = c.get('bag').reduce((n, x) => n + x.qty, 0);
+  const totalSpent = orders.filter((o) => o.status === 'confirmed' || o.status === 'done').reduce((s, o) => s + o.total, 0);
+  const hasBot = !!readLink();
+  const checks: { done: boolean; label: string; to?: string }[] = [
+    { done: true, label: t('acctCompCreated') },
+    { done: !!who.contact, label: t('acctCompContact'), to: u('/account/notify') },
+    { done: !!who.email, label: t('acctCompEmail'), to: '#f-email' },
+    ...(who.contact !== 'whatsapp' && hasBot ? [{ done: who.tg_chat !== null, label: t('acctCompTg'), to: u('/account/notify') }] : []),
+  ];
+  const doneCount = checks.filter((x) => x.done).length;
+  const pct = Math.round((doneCount / checks.length) * 100);
+  const bad = Object.keys(e).length > 0;
+  const body = html`<div class="acct-card">
+    <div class="acct-card-head">
+      <div class="acct-head-row">
+        <div><h1>${t('acctProfile')}</h1><p>${t('acctProfileNote')}</p></div>
+        ${meta?.created_at ? html`<span class="acct-since">${t('acctMemberSince', { d: memberDate(v.lang, meta.created_at) })}</span>` : ''}
+      </div>
+    </div>
+    <div class="acct-stats is-four">
+      <a class="acct-stat" href="${u('/account/orders')}"><b>${orders.length}</b><span>${t('orders')}</span></a>
+      <a class="acct-stat" href="${u('/saved')}"><b>${savedCount}</b><span>${t('saved')}</span></a>
+      <a class="acct-stat" href="${u('/bag')}"><b>${bagCount}</b><span>${t('bag')}</span></a>
+      <a class="acct-stat is-accent" href="${u('/account/payments')}"><b>${money(v.lang, totalSpent)}</b><span>${t('acctTotalSpent')}</span></a>
+    </div>
+    <div class="acct-completeness" aria-label="${t('acctComplete')}">
+      <div class="acct-comp-head"><b>${t('acctComplete')}</b><span>${pct}%</span></div>
+      <div class="acct-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><span class="acct-progress-fill" data-pct="${pct}"></span></div>
+      <ul class="acct-comp-list">${checks.map((ch) => html`<li class="${ch.done ? 'is-done' : ''}">${icon(ch.done ? 'check' : 'plus')}${ch.done || !ch.to ? html`<span>${ch.label}</span>` : html`<a href="${ch.to}">${ch.label}</a>`}</li>`)}</ul>
+    </div>
+    ${await tgBox(v, who)}
+    ${who.email && !who.email_verified_at && readMail() ? html`<div class="notice verify-box">
+      <form method="post" action="${u('/account/verify/email')}" class="acts"><button class="btn">${t('verEmailBtn')}</button><small class="soft">${who.email}</small></form>
+      <form method="post" action="${u('/account/verify/email/check')}" class="acts verify-code-row"><input type="text" name="code" inputmode="numeric" maxlength="6" placeholder="123456" required aria-label="${t('verCodeLbl')}"><button class="btn main">${t('verCodeBtn')}</button></form>
+    </div>` : ''}
+    <div class="acct-avatar-editor">
+      <div class="acct-av-prev">${who.avatar ? html`<img src="/avatar/${who.avatar}" width="64" height="64" alt="${who.name}">` : html`<span class="acct-avatar">${initialsOf(who.name)}</span>`}</div>
+      <div class="acct-av-controls">
+        <b>${t('avatarHead')}</b>
+        <small class="soft">${t('avatarHint')}</small>
+        <div class="acts">
+          <form method="post" action="${u('/account/avatar')}" enctype="multipart/form-data" class="acct-av-form">
+            <label class="btn acct-av-pick" for="f-avatar-file">${icon('camera')}<span>${t('avatarUpload')}</span></label>
+            <input id="f-avatar-file" class="sr" type="file" name="avatar" accept="image/jpeg,image/png,image/webp" required data-auto-submit>
+            <button type="submit" class="btn main" data-auto-button>${t('saveChanges')}</button>
+          </form>
+          ${who.avatar ? html`<form method="post" action="${u('/account/avatar/remove')}"><button type="submit" class="link">${t('avatarRemove')}</button></form>` : ''}
+        </div>
+      </div>
+    </div>
+    <form method="post" action="${u('/account/profile')}" class="stack acct-form">
+      ${field(v, { name: 'name', label: t('name'), value: val?.name ?? who.name, error: e.name, required: true, attrs: 'autocomplete="name" maxlength="50"' })}
+      ${field(v, { name: 'email', label: t('email'), value: val?.email ?? who.email, error: e.email, hint: t('emailHint'), type: 'email', attrs: 'autocomplete="email" maxlength="120"' })}
+      <div class="field"><label>${t('phone')}</label><input type="tel" value="${localPhone(who.phone)}" disabled><p class="hint">${t('acctSavedSync')}</p></div>
+      <button class="btn main">${t('saveChanges')}</button>
+    </form>
+  </div>`;
+  return accountShell(c, 'profile', t('account'), '/account', body, { live: !bad, status: bad ? 400 : 200 });
+}
+account.get('/account', (c) => profilePage(c));
+account.post('/account/profile', async (c) => {
+  const f = await c.req.formData(), who = me(c), e: Record<string, string> = {};
+  limit(`profile:${who.id}`, 20, HOUR);
+  const name = oneLine(str(f, 'name', 80));
+  const rawEmail = str(f, 'email', 130).trim();
+  const email = rawEmail ? emailAddress(rawEmail) : '';
+  if (name.length < 2 || name.length > 50) e.name = 'errName';
+  if (email === null) e.email = 'errEmail';
+  if (Object.keys(e).length) return profilePage(c, { name, email: rawEmail }, e);
+  await tx(async () => {
+    await run('UPDATE users SET name = ?, email = ? WHERE id = ?', name, email!, who.id);
+    await run("UPDATE orders SET email = ? WHERE user_id = ? AND status IN ('new', 'confirmed')", email!, who.id);
+  });
+  return c.redirect(view(c).u('/account?ok=changed'), 303);
+});
+
+/** Profile picture upload (< 2 MB, safely rasterized to 256×256 WebP). */
+account.post('/account/avatar', async (c) => {
+  const v = view(c), who = me(c);
+  limit(`avatar:${who.id}`, 15, HOUR);
+  const f = await c.req.formData();
+  const file = f.get('avatar');
+  if (!file || typeof file === 'string' || !file.size || file.size > MAX_AVATAR_BYTES) {
+    return c.redirect(v.u('/account?ok=badavatar'), 303);
+  }
+  let nextFile = '';
+  try {
+    nextFile = await storeAvatar(Buffer.from(await file.arrayBuffer()));
+  } catch (err) {
+    if (err instanceof BadPhoto) return c.redirect(v.u('/account?ok=badavatar'), 303);
+    throw err;
+  }
+  const prev = who.avatar;
+  await run('UPDATE users SET avatar = ? WHERE id = ?', nextFile, who.id);
+  if (prev && prev !== nextFile) await dropAvatar(prev);
+  return c.redirect(v.u('/account?ok=avatar'), 303);
+});
+
+account.post('/account/avatar/remove', async (c) => {
+  const who = me(c), prev = who.avatar;
+  await run("UPDATE users SET avatar = '' WHERE id = ?", who.id);
+  if (prev) await dropAvatar(prev);
+  return c.redirect(view(c).u('/account?ok=changed'), 303);
+});
+
+/** Preferences tab (/account/preferences): appearance switch, language picker, quick links & support. */
+account.get('/account/preferences', async (c) => {
+  const v = view(c), { t, u } = v, shop = await settings();
+  const isDark = getCookie(c, 'theme') === 'dark';
+  const body = html`<div class="acct-card">
+    <div class="acct-card-head"><h1>${t('acctPrefs')}</h1><p>${t('acctPrefsNote')}</p></div>
+    <div class="acct-pref-block">
+      <div class="acct-pref-row">
+        <div class="acct-pref-txt"><b>${t('acctAppearance')}</b><small>${t('acctDarkHint')}</small></div>
+        <div class="gm-theme is-inline" role="none">
+          <button type="button" class="gm-theme-ico" data-set-theme="dark" aria-label="${t('themeDark')}">${icon('moon')}</button>
+          <button type="button" class="lg-switch" role="switch" aria-checked="${isDark ? 'false' : 'true'}" aria-label="${t('themeLabel')}" data-theme-switch>
+            <span class="lg-switch-track" aria-hidden="true"></span>
+            <span class="lg-switch-knob" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="gm-theme-ico" data-set-theme="light" aria-label="${t('themeLight')}">${icon('sun')}</button>
+        </div>
+      </div>
+      <div class="acct-pref-row">
+        <div class="acct-pref-txt"><b>${t('acctLanguage')}</b><small>English / አማርኛ</small></div>
+        <div class="acct-lang-pills">
+          <a class="acct-lang-pill${v.lang === 'en' ? ' on' : ''}" href="${href('en', '/account/preferences')}" hreflang="en"${v.lang === 'en' ? html` aria-current="true"` : ''}>English</a>
+          <a class="acct-lang-pill${v.lang === 'am' ? ' on' : ''}" href="${href('am', '/account/preferences')}" hreflang="am" lang="am"${v.lang === 'am' ? html` aria-current="true"` : ''}>አማርኛ</a>
+        </div>
+      </div>
+    </div>
+    <h2 class="acct-subhead">${t('acctQuickLinks')}</h2>
+    <div class="acct-quick-grid">
+      <a class="acct-quick-card" href="${u('/shop')}">${icon('search')}<span>${t('shop')}</span></a>
+      <a class="acct-quick-card" href="${u('/bag')}">${icon('handbag')}<span>${t('bag')}</span></a>
+      <a class="acct-quick-card" href="${u('/saved')}">${icon('heart')}<span>${t('saved')}</span></a>
+      <a class="acct-quick-card" href="${u('/ordering')}">${icon('box')}<span>${t('howTo')}</span></a>
+      ${shop.phone ? html`<a class="acct-quick-card" href="tel:${shop.phone}">${icon('phone')}<span>${t('callShop')}</span></a>` : ''}
+      ${shop.telegram ? html`<a class="acct-quick-card" href="https://t.me/${shop.telegram}" rel="noopener">${icon('telegram')}<span>${t('telegram')}</span></a>` : ''}
+    </div>
+  </div>`;
+  return accountShell(c, 'preferences', t('acctPrefs'), '/account/preferences', body);
+});
+
+/** My Account tab (/account/security): change password, Telegram recovery status, and sign out all devices. */
+async function securityPage(c: C, e: Record<string, string> = {}) {
+  const v = view(c), { t, u } = v, who = me(c), bad = Object.keys(e).length > 0;
+  const tgReady = who.tg_chat !== null && !!readLink();
+  const body = html`<div class="acct-card">
+    <div class="acct-card-head"><h1>${t('acctMine')}</h1><p>${t('acctSecNote')}</p></div>
+    <div class="acct-info-row"><span>${t('phone')}</span><b>${localPhone(who.phone)}</b></div>
+    <div class="acct-info-row"><span>${t('email')}</span><b>${who.email || html`<a href="${u('/account')}">${t('acctCompEmail')}</a>`}</b></div>
+    <div class="acct-info-row"><span>${t('acctNotify')}</span><b>${who.contact ? reachText(v, who) : html`<a href="${u('/account/notify')}">${t('newsAdd')}</a>`}</b></div>
+    <div class="acct-info-row"><span>Telegram recovery</span><b class="acct-rec${tgReady ? ' is-ok' : ''}">${tgReady ? html`${icon('check')}${t('acctTgReady')}` : html`<a href="${u('/account/notify')}">${t('acctTgMissing')}</a>`}</b></div>
+    <form method="post" action="${u('/account/password')}" class="stack acct-form">
+      <input type="hidden" autocomplete="username" value="${who.phone}">
+      ${field(v, { name: 'current', label: t('currentPassword'), type: 'password', error: e.current, required: true, attrs: 'autocomplete="current-password" maxlength="200"' })}
+      ${field(v, { name: 'password', label: t('newPassword'), type: 'password', hint: t(who.role === 'staff' ? 'passwordHint' : 'passwordHint8'), error: e.password, required: true, attrs: 'autocomplete="new-password" maxlength="200"' })}
+      <button class="btn main">${t('changePassword')}</button>
+    </form>
+    <div class="acct-danger-zone">
+      <div><b>${t('acctSignOutAll')}</b><p>${t('acctSignOutAllNote')}</p></div>
+      <form method="post" action="${u('/account/sessions/off')}" data-confirm="${t('acctSignOutAllConfirm')}">
+        <button type="submit" class="btn acct-btn-danger">${icon('logout')}${t('acctSignOutAll')}</button>
+      </form>
+    </div>
+  </div>`;
+  return accountShell(c, 'security', t('acctMine'), '/account/security', body, { status: bad ? 400 : 200 });
+}
+account.get('/account/security', (c) => securityPage(c));
+account.post('/account/sessions/off', async (c) => {
+  await endSessions(me(c).id);
+  return c.redirect(view(c).u('/sign-in?ok=sessions'), 303);
+});
+account.post('/account/password', async (c) => {
+  const f = await c.req.formData(), who = me(c), pw = str(f, 'password', 201), staff = who.role === 'staff';
+  limit(`confirm:${who.id}`, 8, 15 * MIN);
+  if (!(await checkPassword(str(f, 'current', 201), (await one<{ password: string }>('SELECT password FROM users WHERE id = ?', who.id))?.password))) return securityPage(c, { current: 'errCurrent' });
+  if (weakPassword(pw, [who.name, who.phone.slice(4)], staff ? 10 : PW_MIN)) return securityPage(c, { password: staff ? 'errPassword' : 'errPassword8' });
+  await run('UPDATE users SET password = ? WHERE id = ?', await hashPassword(pw), who.id);
+  await endSessions(who.id);
+  return c.redirect(view(c).u('/sign-in?ok=password'), 303);
+});
+
+/** Orders tab (/account/orders): complete customer order history with filter pills. */
+account.get('/account/orders', async (c) => {
+  const v = view(c), { t, u } = v, who = me(c);
+  const [orders, reviewedRows] = await Promise.all([
+    ordersOf(who.id, 100),
+    all<{ order_id: number }>('SELECT order_id FROM order_reviews WHERE user_id = ?', who.id),
+  ]);
+  const reviewedIds = new Set(reviewedRows.map((r) => r.order_id));
+  const rawFilter = c.req.query('filter');
+  const filter = rawFilter === 'active' || rawFilter === 'done' || rawFilter === 'cancelled' ? rawFilter : 'all';
+  const counts = {
+    all: orders.length,
+    active: orders.filter((o) => o.status === 'new' || o.status === 'confirmed').length,
+    done: orders.filter((o) => o.status === 'done').length,
+    cancelled: orders.filter((o) => o.status === 'cancelled').length,
+  };
+  const filtered = filter === 'all' ? orders
+    : filter === 'active' ? orders.filter((o) => o.status === 'new' || o.status === 'confirmed')
+    : orders.filter((o) => o.status === filter);
+  const filters: { id: 'all' | 'active' | 'done' | 'cancelled'; label: string }[] = [
+    { id: 'all', label: t('acctFilterAll') },
+    { id: 'active', label: t('acctFilterActive') },
+    { id: 'done', label: t('acctFilterDone') },
+    { id: 'cancelled', label: t('acctFilterCancelled') },
+  ];
+  const body = html`<div class="acct-card">
+    <div class="acct-card-head"><h1>${t('orders')}</h1><p>${t('acctOrdersNote')}</p></div>
+    ${orders.length ? html`<nav class="acct-filter-pills" aria-label="${t('filters')}">${filters.map((fl) => html`<a class="acct-fpill${filter === fl.id ? ' on' : ''}" href="${u(fl.id === 'all' ? '/account/orders' : `/account/orders?filter=${fl.id}`)}"${filter === fl.id ? html` aria-current="true"` : ''}><span>${fl.label}</span><b>${counts[fl.id]}</b></a>`)}</nav>` : ''}
+    ${filtered.length ? html`<ul class="acct-list">${filtered.map((o) => {
+      const hasRev = reviewedIds.has(o.id);
+      return html`<li>
+      <a class="acct-order-row" href="${u(`/order/${o.pid}`)}">
+        <div class="acct-order-main">
+          <b>${t('orderNo', { n: o.id })}${o.ticket_code ? html` · <span class="code">${o.ticket_code}</span>` : ''}</b>
+          <small>${ago(v.lang, o.created_at)} · ${t(`m_${o.method}`)}${o.deliver_on ? ` · ${dayText(v.lang, o.deliver_on)}` : ''}</small>
+        </div>
+        <div class="acct-order-end">
+          ${o.status === 'done' ? html`<span class="ver-pill${hasRev ? ' is-ok' : ''}">${icon('star')}${t(hasRev ? 'revReviewed' : 'revRateOrder')}</span>` : ''}
+          <span class="st ${o.status}">${t(stateKey(o))}</span>
+          <b>${money(v.lang, o.total)}</b>
+        </div>
+      </a>
+    </li>`;
+    })}</ul>` : html`<div class="acct-empty">${icon('box')}<p>${t('noMyOrders')}</p><a class="btn main" href="${u(orders.length ? '/account/orders' : '/shop')}">${t(orders.length ? 'acctFilterAll' : 'allItems')}</a></div>`}
+  </div>`;
+  return accountShell(c, 'orders', t('orders'), '/account/orders', body, { live: true });
+});
+
+/** Payments tab (/account/payments): KPI summary tiles + receipts, verification states, and pending payments. */
+account.get('/account/payments', async (c) => {
+  const v = view(c), { t, u } = v, who = me(c), orders = await ordersOf(who.id, 100);
+  const totalPaid = orders.filter((o) => o.status === 'confirmed' || o.status === 'done').reduce((s, o) => s + o.total, 0);
+  const pendingAmt = orders.filter((o) => o.status === 'new').reduce((s, o) => s + o.total, 0);
+  const verifiedCount = orders.filter((o) => o.check_state === 'ok' || o.status === 'confirmed' || o.status === 'done').length;
+  const body = html`<div class="acct-card">
+    <div class="acct-card-head"><h1>${t('acctPayments')}</h1><p>${t('acctPayNote')}</p></div>
+    <div class="acct-kpi-row">
+      <div class="acct-stat is-ok"><b>${money(v.lang, totalPaid)}</b><span>${t('acctTotalPaid')}</span></div>
+      <div class="acct-stat${pendingAmt ? ' is-warn' : ''}"><b>${money(v.lang, pendingAmt)}</b><span>${t('acctPendingAmt')}</span></div>
+      <div class="acct-stat"><b>${verifiedCount}</b><span>${t('acctVerified')}</span></div>
+    </div>
+    ${orders.length ? html`<ul class="acct-list">${orders.map((o) => {
+      const needsPay = o.status === 'new' && (!o.proof_at || o.refused);
+      const pillCls = o.check_state === 'ok' || o.status === 'confirmed' || o.status === 'done' ? 'confirmed' : o.status === 'cancelled' ? 'cancelled' : 'new';
+      return html`<li><div class="acct-pay-row">
+        <div class="acct-order-main">
+          <b>${t('orderNo', { n: o.id })} · ${money(v.lang, o.total)}</b>
+          <small>${ago(v.lang, o.created_at)}${o.txn ? html` · <span class="code">${o.txn}</span>` : ''}</small>
+        </div>
+        <div class="acct-order-end">
+          <span class="st ${pillCls}">${t(stateKey(o))}</span>
+          ${needsPay
+            ? html`<a class="gab gab-sm" href="${u(`/order/${o.pid}`)}" data-sweep-link data-pending="${t('paying')}" data-success="${t('paidLabel')}"><span class="gab-lbl">${t('acctPayNow')}</span><span class="gab-drop" aria-hidden="true">${icon('arrowUp')}</span></a>`
+            : html`<a class="acct-row-cta" href="${u(`/order/${o.pid}`)}">${t('seeOrder')}</a>`}
+        </div>
+      </div></li>`;
+    })}</ul>` : html`<div class="acct-empty">${icon('card')}<p>${t('acctNoPay')}</p><a class="btn main" href="${u('/shop')}">${t('allItems')}</a></div>`}
+  </div>`;
+  return accountShell(c, 'payments', t('acctPayments'), '/account/payments', body, { live: true });
+});

@@ -1,0 +1,41 @@
+{
+  "name": "medeb",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/server.ts",
+    "dev": "node --watch src/server.ts",
+    "db": "node scripts/db.ts",
+    "seed": "node scripts/seed.ts",
+    "telegram": "node scripts/telegram.ts",
+    "email": "node scripts/email.ts",
+    "whatsapp": "node scripts/whatsapp.ts",
+    "admin": "node scripts/admin.ts",
+    "glass": "node glass/build.ts",
+    "backup": "node scripts/backup.ts",
+    "check": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.13",
+    "hono": "^5.0.3",
+    "nodemailer": "^10.6.7",
+    "parse5": "^8.1.1",
+    "pg": "^8.23.1",
+    "sharp": "^0.35.6",
+    "unpdf": "^3.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "esbuild": "^0.28.1",
+    "gsap": "^3.15.1",
+    "preact": "^10.29.8",
+    "typescript": "^7.1.2"
+  }
+}

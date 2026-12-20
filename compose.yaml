@@ -1,0 +1,14 @@
+# The shop's database. `npm run db` starts it and makes the passwords in data/db.env.
+name: medeb
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    env_file: ./data/db.env
+    command: postgres -c shared_buffers=64MB -c max_connections=40
+    ports: ["127.0.0.1:${MEDEB_DB_PORT:-5433}:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck: { test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres"], interval: 2s, timeout: 3s, retries: 40 }
+    security_opt: ["no-new-privileges:true"]
+volumes:
+  db:
