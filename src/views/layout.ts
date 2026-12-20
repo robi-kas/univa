@@ -15,7 +15,7 @@ export type Html = ReturnType<typeof html>;
 const version = (f: string) => `/${f}?v=${createHash('sha256').update(readFileSync(`${config.root}/public/${f}`)).digest('hex').slice(0, 10)}`;
 const css = version('style.css'), js = version('app.js'), gsapJs = version('gsap.min.js');
 const logoBlack = version('univa_logo_black.svg'), logoWhite = version('univa_logo_white.svg');
-const favSvg = version('icon.svg'), favApple = version('icon-180.png');
+const favSvg = version('icon.svg'), favApple = version('icon-180.png'), ogPng = version('og.png');
 export const verifiedBadgeUrl = version('verified-badge.webp');
 export const verifiedBadge = (label = 'Verified Buyer') => html`<img class="v-badge" src="${verifiedBadgeUrl}" width="18" height="18" alt="${label}" title="${label}">`;
 export const heroImg = version('hero.webp'), heroSmall = version('hero-s.webp'), glassJs = version('glass.js');
@@ -179,7 +179,7 @@ export async function page(c: C, p: Page, status: 200 | 400 | 401 | 403 | 404 | 
   const dynamicBrandLogo = html`<img class="logo-img logo-light" src="${logoLightSrc}" width="730" height="242" alt="${brand}"><img class="logo-img logo-dark" src="${logoDarkSrc}" width="730" height="242" alt="" aria-hidden="true">`;
   const title = p.title.includes(brand) ? p.title : `${p.title} | ${brand}`;
   const desc = (p.desc ?? (p.index ? tagline : '')).replace(/\s+/g, ' ').trim();
-  const ogImgPath = p.image ?? '/og.png';
+  const ogImgPath = p.image ?? ogPng;
   const ogImgUrl = ogImgPath.startsWith('http') ? ogImgPath : `${config.origin}${ogImgPath}`;
   const ogImgSize: [number, number] | undefined = p.imageSize ?? (!p.image ? [1200, 630] : undefined);
   const ogImgType = p.imageType ?? inferImageType(ogImgPath);

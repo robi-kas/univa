@@ -87,18 +87,18 @@ function buildOverlaySvg(item: Item): Buffer {
   <!-- Upper: Price pill badge + subtle category/condition eyebrow -->
   <rect x="56" y="54" width="${priceWidth}" height="78" rx="39" fill="#ffffff"/>
   <rect x="56" y="54" width="${priceWidth}" height="78" rx="39" fill="none" stroke="url(#priceAccent)" stroke-width="3"/>
-  <text x="${56 + priceWidth / 2}" y="106" text-anchor="middle" font-family="Inter, Arial, Helvetica, sans-serif" font-size="38" font-weight="800" fill="#09090b" letter-spacing="-0.6">${priceText}</text>
+  <text x="${56 + priceWidth / 2}" y="106" text-anchor="middle" font-family="Inter, Liberation Sans, DejaVu Sans, Noto Sans, sans-serif" font-size="38" font-weight="700" fill="#09090b" letter-spacing="-0.6">${priceText}</text>
 
-  <text x="60" y="176" font-family="Inter, Arial, Helvetica, sans-serif" font-size="22" font-weight="600" fill="#a1a1aa" letter-spacing="0.4">${tagText}</text>
+  <text x="60" y="176" font-family="Inter, Liberation Sans, DejaVu Sans, Noto Sans, Noto Sans Ethiopic, sans-serif" font-size="22" font-weight="600" fill="#a1a1aa" letter-spacing="0.4">${tagText}</text>
 
   <!-- Middle/lower-left: Crisp wrapped item title -->
-  ${titleLines.map((ln, idx) => `<text x="56" y="${titleStartY + idx * 58}" font-family="Sora, Inter, Arial, Helvetica, sans-serif" font-size="50" font-weight="700" fill="#ffffff" letter-spacing="-1.2">${ln}</text>`).join('\n  ')}
+  ${titleLines.map((ln, idx) => `<text x="56" y="${titleStartY + idx * 58}" font-family="Sora, Inter, Liberation Sans, DejaVu Sans, Noto Sans, Noto Sans Ethiopic, sans-serif" font-size="50" font-weight="700" fill="#ffffff" letter-spacing="-1.2">${ln}</text>`).join('\n  ')}
 
   <!-- Lower-left: Official white UNIVA logo + subtle city line -->
   <g transform="translate(56, ${logoY}) scale(${logoScale.toFixed(5)})">
     <path fill="#ffffff" fill-rule="evenodd" d="${logoPath}"/>
   </g>
-  <text x="262" y="${H - 64}" font-family="Inter, Arial, Helvetica, sans-serif" font-size="21" font-weight="500" fill="#a1a1aa">Hawassa</text>
+  <text x="262" y="${H - 64}" font-family="Inter, Liberation Sans, DejaVu Sans, Noto Sans, sans-serif" font-size="21" font-weight="500" fill="#a1a1aa">Hawassa · Delivery</text>
 
   <!-- Thin signature prism bar along bottom edge -->
   <rect x="0" y="${H - 6}" width="${W}" height="6" fill="url(#priceAccent)"/>
@@ -115,7 +115,7 @@ export async function itemOgImage(item: Item): Promise<Buffer | null> {
   const cover = photos[0];
   if (!cover) return null;
 
-  const cacheFile = `${ogDir}/${item.pid}-${item.updated_at}-${cover.id}-v3.jpg`;
+  const cacheFile = `${ogDir}/${item.pid}-${item.updated_at}-${cover.id}-v4.jpg`;
   const cached = await readFile(cacheFile).catch(() => null);
   if (cached) return cached;
 
@@ -174,18 +174,18 @@ export async function referralOgImage(code: string, referrerName: string, offerT
   <circle cx="960" cy="480" r="180" fill="#ffffff" fill-opacity="0.03"/>
 
   <rect x="64" y="64" width="248" height="54" rx="27" fill="#ffffff" fill-opacity="0.1" stroke="#ffffff" stroke-opacity="0.22" stroke-width="1.5"/>
-  <text x="188" y="99" text-anchor="middle" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="600" fill="#e4e4e7">INVITE &amp; EARN</text>
+  <text x="188" y="99" text-anchor="middle" font-family="Inter, Liberation Sans, DejaVu Sans, Noto Sans, sans-serif" font-size="22" font-weight="600" fill="#e4e4e7">INVITE &amp; EARN</text>
 
-  <text x="64" y="218" font-family="Sora, Inter, Arial, sans-serif" font-size="60" font-weight="700" fill="#ffffff" letter-spacing="-1.6">${safeName} invited you</text>
-  <text x="64" y="280" font-family="Inter, Arial, sans-serif" font-size="30" font-weight="500" fill="#a1a1aa">${safeOffer}</text>
+  <text x="64" y="218" font-family="Sora, Inter, Liberation Sans, DejaVu Sans, Noto Sans, Noto Sans Ethiopic, sans-serif" font-size="60" font-weight="700" fill="#ffffff" letter-spacing="-1.6">${safeName} invited you</text>
+  <text x="64" y="280" font-family="Inter, Liberation Sans, DejaVu Sans, Noto Sans, sans-serif" font-size="30" font-weight="500" fill="#a1a1aa">${safeOffer}</text>
 
   <rect x="64" y="346" width="380" height="86" rx="43" fill="#ffffff"/>
-  <text x="254" y="402" text-anchor="middle" font-family="Sora, Inter, Arial, sans-serif" font-size="38" font-weight="800" fill="#09090b" letter-spacing="4">${safeCode}</text>
+  <text x="254" y="402" text-anchor="middle" font-family="Sora, Inter, Liberation Sans, DejaVu Sans, Noto Sans, sans-serif" font-size="38" font-weight="700" fill="#09090b" letter-spacing="4">${safeCode}</text>
 
   <g transform="translate(64, ${logoY}) scale(${logoScale.toFixed(5)})">
     <path fill="#ffffff" fill-rule="evenodd" d="${logoPath}"/>
   </g>
-  <text x="${W - 64}" y="${H - 72}" text-anchor="end" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="500" fill="#a1a1aa">Hawassa · Online Delivery</text>
+  <text x="${W - 64}" y="${H - 72}" text-anchor="end" font-family="Inter, Liberation Sans, DejaVu Sans, Noto Sans, sans-serif" font-size="22" font-weight="500" fill="#a1a1aa">Hawassa · Online Delivery</text>
   <rect x="0" y="${H - 6}" width="${W}" height="6" fill="url(#rim)"/>
 </svg>`;
   return sharp(Buffer.from(svg)).jpeg({ quality: 88, mozjpeg: true }).toBuffer();
