@@ -32,38 +32,45 @@ const landing = (v: V, who: Pick<User, 'role'>, next: string) => (who.role === '
 
 function authShell(v: V, opts: { eyebrow: string; title: string; subtitle: string; body: unknown }) {
   const { t, u } = v;
-  return html`<section class="wrap auth-wrap">
-  <div class="auth-card">
-    <aside class="auth-aside" aria-hidden="true">
-      <div class="auth-aside-top">
-        <a class="auth-brand" href="${u('/')}" tabindex="-1"><img src="/univa_logo_white.svg" width="150" height="50" alt="${config.name}"></a>
-        <span class="auth-loc-pill">HAWASSA · ETHIOPIA</span>
-      </div>
-      <div class="auth-aside-mid">
-        <h2>${t('authTagline')}</h2>
-        <ul class="auth-feats">
-          <li><span>${icon('box')}</span>${t('authFeat1')}</li>
-          <li><span>${icon('card')}</span>${t('authFeat2')}</li>
-          <li><span>${icon('shield')}</span>${t('authFeat3')}</li>
-        </ul>
-      </div>
-      <div class="auth-aside-foot">
-        <div class="auth-bank-row">
-          <img src="/banks/telebirr.svg" alt="" width="24" height="24">
-          <img src="/banks/cbe.svg" alt="" width="24" height="24">
-          <img src="/banks/boa.svg" alt="" width="24" height="24">
-          <img src="/banks/awash.svg" alt="" width="24" height="24">
-          <img src="/banks/dashen.svg" alt="" width="24" height="24">
+  return html`<section class="auth-stage">
+  <div class="auth-backdrop" aria-hidden="true"></div>
+  <div class="wrap auth-wrap">
+    <div class="auth-card">
+      <aside class="auth-aside" aria-hidden="true">
+        <img class="auth-aside-photo" src="/hero.webp" alt="" loading="eager" decoding="async">
+        <div class="auth-aside-scrim"></div>
+        <div class="auth-aside-inner">
+          <div class="auth-aside-top">
+            <a class="auth-brand" href="${u('/')}" tabindex="-1"><img src="/univa_logo_white.svg" width="142" height="47" alt="${config.name}"></a>
+            <span class="auth-loc-pill">HAWASSA · ETHIOPIA</span>
+          </div>
+          <div class="auth-aside-mid">
+            <h2>${t('authTagline')}</h2>
+            <ul class="auth-feats">
+              <li><span>${icon('box')}</span>${t('authFeat1')}</li>
+              <li><span>${icon('card')}</span>${t('authFeat2')}</li>
+              <li><span>${icon('shield')}</span>${t('authFeat3')}</li>
+            </ul>
+          </div>
+          <div class="auth-aside-foot">
+            <div class="auth-bank-row">
+              <img src="/banks/telebirr.svg" alt="" width="24" height="24">
+              <img src="/banks/cbe.svg" alt="" width="24" height="24">
+              <img src="/banks/boa.svg" alt="" width="24" height="24">
+              <img src="/banks/awash.svg" alt="" width="24" height="24">
+              <img src="/banks/dashen.svg" alt="" width="24" height="24">
+            </div>
+          </div>
         </div>
+      </aside>
+      <div class="auth-main">
+        <div class="auth-head">
+          <span class="auth-eyebrow">${opts.eyebrow}</span>
+          <h1>${opts.title}</h1>
+          <p class="soft">${opts.subtitle}</p>
+        </div>
+        ${opts.body}
       </div>
-    </aside>
-    <div class="auth-main">
-      <div class="auth-head">
-        <span class="auth-eyebrow">${opts.eyebrow}</span>
-        <h1>${opts.title}</h1>
-        <p class="soft">${opts.subtitle}</p>
-      </div>
-      ${opts.body}
     </div>
   </div>
 </section>`;

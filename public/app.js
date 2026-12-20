@@ -2945,40 +2945,98 @@ initProgressBars();
     showLoaderSoon();
   });
 
-  // PWA Service Worker + Install App shortcut button (Android native prompt + iPhone guide)
+  // PWA Service Worker + Install App button (menu) + sleek floating Install App card
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
       navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
     });
   }
   const installBtn = document.querySelector('[data-pwa-install]');
-  if (installBtn) {
-    const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
-    const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent) && !window.MSStream;
-    let deferredPrompt = null;
-    if (!isStandalone) {
-      if (isIos) installBtn.hidden = false;
-      window.addEventListener('beforeinstallprompt', (e) => {
-        e.preventDefault();
-        deferredPrompt = e;
-        installBtn.hidden = false;
-      });
-      window.addEventListener('appinstalled', () => {
-        deferredPrompt = null;
-        installBtn.hidden = true;
-      });
-      installBtn.addEventListener('click', async () => {
-        if (deferredPrompt) {
-          deferredPrompt.prompt();
-          try { await deferredPrompt.userChoice; } catch {}
-          deferredPrompt = null;
-          installBtn.hidden = true;
-          return;
-        }
-        const hint = installBtn.dataset.iosHint || 'Tap Share then Add to Home Screen.';
-        if (typeof window.glassToast === 'function') window.glassToast(hint, 'info');
-        else alert(hint);
-      });
+  const pwaBar = document.querySelector('[data-pwa-bar]');
+  const pwaGo = document.querySelector('[data-pwa-bar-go]');
+  const pwaClose = document.querySelector('[data-pwa-bar-close]');
+  const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent) && !window.MSStream;
+  const PWA_DISMISS_KEY = 'univa_pwa_dismiss_at';
+  const pwaDismissed = () => {
+    try { return Date.now() - Number(localStorage.getItem(PWA_DISMISS_KEY) || 0) < 7 * 86400_000; } catch { return false; }
+  };
+  let deferredPrompt = null;
+  let pwaVisible = false;
+  const showPwaBar = () => {
+    if (!pwaBar || isStandalone || pwaDismissed()) return;
+    if (document.querySelector('[data-guest-nudge]:not([hidden])')) return;
+    pwaBar.hidden = false;
+    requestAnimationFrame(() => pwaBar.classList.add('is-on'));
+    pwaVisible = true;
+  };
+  const hidePwaBar = (remember = false) => {
+    if (pwaBar) { pwaBar.classList.remove('is-on'); setTimeout(() => { pwaBar.hidden = true; }, 240); }
+    pwaVisible = false;
+    if (remember) { try { localStorage.setItem(PWA_DISMISS_KEY, String(Date.now())); } catch {} }
+  };
+  const triggerInstall = async () => {
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      try { await deferredPrompt.userChoice; } catch {}
+      deferredPrompt = null;
+      if (installBtn) installBtn.hidden = true;
+      hidePwaBar(false);
+      return;
     }
+    const hint = pwaBar?.dataset.iosHint || installBtn?.dataset.iosHint || 'Tap Share then Add to Home Screen.';
+    if (typeof window.glassToast === 'function') window.glassToast(hint, 'info');
+    else alert(hint);
+  };
+  if (!isStandalone) {
+    if (isIos) {
+      if (installBtn) installBtn.hidden = false;
+      setTimeout(showPwaBar, 3200);
+    }
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      if (installBtn) installBtn.hidden = false;
+      setTimeout(showPwaBar, 2400);
+    });
+    window.addEventListener('appinstalled', () => {
+      deferredPrompt = null;
+      if (installBtn) installBtn.hidden = true;
+      hidePwaBar(false);
+    });
+    installBtn?.addEventListener('click', triggerInstall);
+    pwaGo?.addEventListener('click', triggerInstall);
+    pwaClose?.addEventListener('click', () => hidePwaBar(true));
+  }
+
+  // Dismissible guest sign-in nudge: pops up while browsing, closes with ×, then gently re-appears after 45s.
+  const guestNudge = document.querySelector('[data-guest-nudge]');
+  if (guestNudge) {
+    const gnClose = guestNudge.querySelector('[data-gn-close]');
+    const GN_KEY = 'univa_gn_next';
+    let gnTimer = 0;
+    const showGuestNudge = () => {
+      if (pwaVisible) { gnTimer = setTimeout(showGuestNudge, 8000); return; }
+      if (document.querySelector('[data-cookie-banner]:not([hidden])')) { gnTimer = setTimeout(showGuestNudge, 10000); return; }
+      if (document.querySelector('.ad-modal:not([hidden])')) { gnTimer = setTimeout(showGuestNudge, 10000); return; }
+      guestNudge.hidden = false;
+      requestAnimationFrame(() => guestNudge.classList.add('is-on'));
+    };
+    const scheduleGuestNudge = () => {
+      clearTimeout(gnTimer);
+      let wait = 4500;
+      try {
+        const nextAt = Number(sessionStorage.getItem(GN_KEY) || 0);
+        if (nextAt > Date.now()) wait = Math.max(1500, nextAt - Date.now());
+      } catch {}
+      gnTimer = setTimeout(showGuestNudge, wait);
+    };
+    gnClose?.addEventListener('click', () => {
+      guestNudge.classList.remove('is-on');
+      setTimeout(() => { guestNudge.hidden = true; }, 220);
+      try { sessionStorage.setItem(GN_KEY, String(Date.now() + 45_000)); } catch {}
+      gnTimer = setTimeout(showGuestNudge, 45_000);
+    });
+    scheduleGuestNudge();
   }
 })();

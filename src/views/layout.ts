@@ -501,6 +501,29 @@ ${hasConsent ? '' : html`<aside class="cookie-banner" role="dialog" aria-label="
     </form>
   </div>
 </aside>`}
+<aside class="pwa-bar" role="dialog" aria-label="${t('pwaCardTitle')}" hidden data-pwa-bar data-ios-hint="${t('pwaIosHint')}">
+  <img class="pwa-bar-ico" src="/icon-192.png" width="44" height="44" alt="">
+  <div class="pwa-bar-txt">
+    <b>${t('pwaCardTitle')}</b>
+    <small>${t('pwaCardSub')}</small>
+  </div>
+  <button type="button" class="btn main pwa-bar-btn" data-pwa-bar-go>${t('pwaCardBtn')}</button>
+  <button type="button" class="pwa-bar-x" aria-label="${t('adClose')}" data-pwa-bar-close>${icon('x')}</button>
+</aside>
+${!account && !/^\/(?:sign-in|sign-up|forgot|reset|welcome|bag|order|owner)(?:\/|$)/.test(p.path) ? html`<aside class="guest-nudge" role="dialog" aria-label="${t('guestTitle')}" hidden data-guest-nudge>
+  <button type="button" class="gn-x" aria-label="${t('adClose')}" data-gn-close>${icon('x')}</button>
+  <div class="gn-head">
+    <span class="gn-ico" aria-hidden="true">${icon('user')}</span>
+    <div>
+      <b>${t('guestTitle')}</b>
+      <small>${t('guestSub')}</small>
+    </div>
+  </div>
+  <div class="gn-acts">
+    <a class="btn main gn-go" href="${u('/sign-in')}?next=${encodeURIComponent(p.path)}">${t('guestCta')} ${icon('arrow')}</a>
+    <a class="btn gn-join" href="${u('/sign-up')}?next=${encodeURIComponent(p.path)}">${t('guestJoin')}</a>
+  </div>
+</aside>` : ''}
 </body></html>`, status);
 }
 
