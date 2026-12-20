@@ -6,9 +6,10 @@ import { html } from 'hono/html';
 import { HTTPException } from 'hono/http-exception';
 import { session } from './auth.ts';
 import { loadSaved, readBag, readSaved } from './bag.ts';
+import { CATEGORIES } from './catalog.ts';
 import { config } from './config.ts';
 import type { C, Env } from './context.ts';
-import type { Key } from './i18n.ts';
+import { pick, type Key } from './i18n.ts';
 import { readBrandMedia } from './cms.ts';
 import { readAvatar, readPhoto } from './photos.ts';
 import { account } from './routes/account.ts';
@@ -16,7 +17,7 @@ import { owner } from './routes/owner.ts';
 import { files, pub } from './routes/public.ts';
 import { rewards } from './routes/rewards.ts';
 import { headers, originCheck } from './security.ts';
-import { page, view } from './views/layout.ts';
+import { icon, page, view } from './views/layout.ts';
 
 export const app = new Hono<Env>();
 
@@ -109,9 +110,35 @@ app.notFound((c) => {
 
 function problem(c: C, status: number) {
   const s = ([403, 404, 413, 429, 503] as const).find((x) => x === status) ?? (status < 500 ? 400 : 500);
-  const v = view(c), k = s === 400 ? 'fixErrors' : (`e${s}` as Key), b = s === 400 ? '' : v.t(s === 503 ? 'e429b' : (`e${s}b` as Key));
+  const v = view(c), { t, u, lang } = v;
+  const k = s === 400 ? 'fixErrors' : (`e${s}` as Key);
+  const b = s === 400 ? '' : t(s === 503 ? 'e429b' : (`e${s}b` as Key));
   if (s === 429 || s === 503) c.header('Retry-After', '60');
-  return page(c, { title: v.t(k), path: '/', body: html`<div class="wrap empty"><h1>${v.t(k)}</h1><p>${b}</p><a class="btn" href="${v.u('/')}">${v.t('home')}</a></div>` }, s);
+  const topCats = s === 404 ? CATEGORIES.slice(0, 6) : [];
+  return page(c, {
+    title: `${s} — ${t(k)}`,
+    path: '/error',
+    body: html`<section class="wrap err-page">
+  <div class="err-card">
+    <div class="err-glow" aria-hidden="true"></div>
+    <span class="err-code" aria-hidden="true">${s}</span>
+    <h1>${t(k)}</h1>
+    ${b ? html`<p class="err-sub">${b}</p>` : ''}
+    ${s === 404 ? html`<form method="get" action="${u('/shop')}" class="err-search" role="search">
+      <input type="search" name="q" placeholder="${t('searchFor')}" maxlength="80" aria-label="${t('search')}">
+      <button type="submit" class="btn main">${icon('search')}<span>${t('search')}</span></button>
+    </form>` : ''}
+    <div class="err-acts">
+      <a class="btn main" href="${u('/')}">${icon('home')}<span>${t('home')}</span></a>
+      <a class="btn" href="${u('/shop')}">${icon('store')}<span>${t('shopAll')}</span></a>
+      <a class="btn" href="${u('/ticket')}">${icon('ticket')}<span>${t('tkTitle')}</span></a>
+    </div>
+    ${topCats.length ? html`<div class="err-cats" aria-label="${t('categories')}">
+      ${topCats.map((cat) => html`<a class="err-cat-pill" href="${u(`/shop/${cat.slug}`)}">${icon(cat.icon)}<span>${pick(lang, cat.name)}</span></a>`)}
+    </div>` : ''}
+  </div>
+</section>`,
+  }, s);
 }
 app.onError((e, c) => {
   if (e instanceof HTTPException) return problem(c, e.status);

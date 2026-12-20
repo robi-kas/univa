@@ -97,7 +97,11 @@ rewards.get('/rewards', async (c) => {
   ]);
   const openedTasks = new Set(openedRows.map((r) => r.task_id));
   const shareUrl = `${config.origin}${u(`/r/${code}`)}`;
-  const shareText = `Join me on ${config.name} and get +${cfg.friendBonus} bonus coins! Use my link: ${shareUrl}`;
+  const brand = (v.lang === 'am' ? shop.siteNameAm || config.nameAm : shop.siteName || config.name);
+  const shareTextTg = v.lang === 'am'
+    ? `🎁 በ${brand} ተቀላቀሉኝ እና +${cfg.friendBonus} ነፃ ኮይን ያግኙ!\n\n✨ ፋሽን፣ ኤሌክትሮኒክስ፣ ጌጣጌጥ፣ ውበትና የቤት ዕቃዎች\n🚚 ፈጣን ማድረስ በሐዋሳና በመላው ኢትዮጵያ\n🎟 የግብዣ ኮድ፦ ${code}\n\n👇 አሁኑኑ ይመዝገቡና ሽልማትዎን ይቀበሉ`
+    : `🎁 Join me on ${brand} and get +${cfg.friendBonus} FREE welcome coins!\n\n✨ Fashion, electronics, jewelry, beauty & home essentials\n🚚 Fast delivery in Hawassa & across Ethiopia\n🎟 Invite code: ${code}\n\n👇 Tap below to claim your bonus & start shopping`;
+  const shareTextWa = `${shareTextTg}\n${shareUrl}`;
   const pct1 = Math.min(100, Math.round((refs.qualified / cfg.tier1Invites) * 100));
   const pct2 = Math.min(100, Math.round((refs.qualified / cfg.tier2Invites) * 100));
   const verified = !!(who.phone_verified_at || who.email_verified_at);
@@ -173,8 +177,8 @@ rewards.get('/rewards', async (c) => {
             <button type="button" class="btn t-copy" hidden data-copy="${shareUrl}" data-done="${t('copied')}"><span class="t-copy-ico">${icon('copy')}</span><span class="t-copy-done">${icon('check')}</span><span class="t-copy-lbl">${t('copy')}</span></button>
           </div>
           <div class="rw-share-row">
-            <a class="btn rw-share-btn" href="https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareText)}" target="_blank" rel="noopener noreferrer">${icon('telegram')}Telegram</a>
-            <a class="btn rw-share-btn" href="https://wa.me/?text=${encodeURIComponent(shareText)}" target="_blank" rel="noopener noreferrer">${icon('whatsapp')}WhatsApp</a>
+            <a class="btn rw-share-btn" href="https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareTextTg)}" target="_blank" rel="noopener noreferrer">${icon('telegram')}Telegram</a>
+            <a class="btn rw-share-btn" href="https://wa.me/?text=${encodeURIComponent(shareTextWa)}" target="_blank" rel="noopener noreferrer">${icon('whatsapp')}WhatsApp</a>
             <a class="btn rw-share-btn" href="/og/ref/${code}.jpg" download="${config.name.toLowerCase()}-invite-${code}.jpg">${icon('upload')}${t('rwSaveCard')}</a>
           </div>
           <img class="rw-og-prev" src="/og/ref/${code}.jpg" width="600" height="315" alt="${t('rwInviteHead')}" loading="lazy">

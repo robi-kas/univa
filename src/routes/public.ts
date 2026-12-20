@@ -284,7 +284,11 @@ async function itemPage(c: C, i: Item) {
   const optTitle = i.option_label || pick(v.lang, k.optionLabel);
   const name = pick(v.lang, k.full), on = c.get('saved').includes(i.pid), viewer = c.get('account');
   const shareUrl = `${config.origin}${u(path)}${viewer?.ref_code ? `?ref=${viewer.ref_code}` : ''}`;
-  const shareMsg = `${i.title} — ${money(v.lang, i.price)} on ${config.name}! ${shareUrl}`;
+  const shareBrand = (v.lang === 'am' ? shop.siteNameAm || config.nameAm : shop.siteName || config.name);
+  const shareTextTg = v.lang === 'am'
+    ? `🛍 ${i.title} — ${money(v.lang, i.price)}\n${pick(v.lang, CONDITIONS[i.condition]!)} · ${name}\n🚚 ፈጣን ማድረስ ከ${shareBrand} (ሐዋሳ)`
+    : `🛍 ${i.title} — ${money(v.lang, i.price)}\n${pick(v.lang, CONDITIONS[i.condition]!)} · ${name}\n🚚 Fast delivery from ${shareBrand} (Hawassa)`;
+  const shareTextWa = `${shareTextTg}\n${shareUrl}`;
   const trail = [{ name: t('home'), path: '/' }, { name, path: `/shop/${k.slug}` }, { name: i.title }];
   const [more, reviews] = await Promise.all([similar(i), reviewsForItem(i.id)]);
   const revCount = reviews.length;
@@ -376,11 +380,11 @@ async function itemPage(c: C, i: Item) {
     ${shop.phone ? html`<a class="btn" href="https://wa.me/${shop.phone.replace(/\D/g, '')}?text=${encodeURIComponent(`Hi! I want to order: ${i.title} (${money(v.lang, i.price)}) - ${shareUrl}`)}" target="_blank" rel="noopener noreferrer">${icon('whatsapp')}${t('quickOrderWa')}</a>` : ''}
     ${shop.phone ? html`<a class="btn" href="tel:${shop.phone}">${icon('phone')}${t('callShop')}</a>` : ''}
     <details class="nav-drop share-drop" data-drop>
-      <summary class="btn share-trigger" data-native-share data-title="${i.title}" data-text="${shareMsg}" data-url="${shareUrl}">${icon('upload')}<span>${t('shareLbl')}</span></summary>
+      <summary class="btn share-trigger" data-native-share data-title="${i.title}" data-text="${shareTextTg}" data-url="${shareUrl}">${icon('upload')}<span>${t('shareLbl')}</span></summary>
       <div class="drop-panel share-panel">
         <button type="button" class="share-item t-copy" hidden data-copy="${shareUrl}" data-done="${t('copied')}"><span class="t-copy-ico">${icon('copy')}</span><span class="t-copy-done">${icon('check')}</span><span class="t-copy-lbl">${t('copy')}</span></button>
-        <a class="share-item" href="https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareMsg)}" target="_blank" rel="noopener noreferrer">${icon('telegram')}Telegram</a>
-        <a class="share-item" href="https://wa.me/?text=${encodeURIComponent(shareMsg)}" target="_blank" rel="noopener noreferrer">${icon('whatsapp')}WhatsApp</a>
+        <a class="share-item" href="https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(shareTextTg)}" target="_blank" rel="noopener noreferrer">${icon('telegram')}Telegram</a>
+        <a class="share-item" href="https://wa.me/?text=${encodeURIComponent(shareTextWa)}" target="_blank" rel="noopener noreferrer">${icon('whatsapp')}WhatsApp</a>
         ${photos[0] ? html`<a class="share-item" href="/og/item/${i.pid}.jpg" download="${slugOf(i)}.jpg">${icon('upload')}${t('rwSaveCard')}</a>` : ''}
       </div>
     </details>

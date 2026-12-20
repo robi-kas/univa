@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
 import { html } from 'hono/html';
 import { HTTPException } from 'hono/http-exception';
-import { checkPassword, me, needUser, phoneNumber, randomId } from '../auth.ts';
+import { checkPassword, hashPassword, me, needUser, phoneNumber, randomId, weakPassword } from '../auth.ts';
 import { CATEGORIES, CATEGORY_ICONS, CONDITIONS, allCategoryRows, cat, loadCategories } from '../catalog.ts';
 import { PROVIDERS, activePaymentAccounts, allPaymentAccounts, ensureDefaultPaymentAccount, paymentAccountById, providerInfo, type ProviderId } from '../banks.ts';
 import { CONTENT_KEYS, adById, allAds, allDeliveryZones, allHeroSlides, allSiteContent, dropBrandImage, heroSlideById, isVideoFile, logAudit, recentAudit, saveSiteContent, storeAdMedia, storeBrandImage } from '../cms.ts';
@@ -1947,6 +1947,22 @@ owner.get('/owner/users', async (c) => {
   const body = html`<div class="wrap">${tabs(c, '/owner/users')}
     <h1>${t('usersHead')}</h1>
     <p class="soft">${t('usersNote')}</p>
+    <details class="cms-card adm-create-card">
+      <summary class="adm-create-sum">
+        <span class="adm-create-ico">${icon('shield')}</span>
+        <span><b>${t('uAddAdmin')}</b><small>${t('uAddAdminSub')}</small></span>
+        <span class="cms-edit-pill">${icon('plus')}<span>${t('uAddAdmin')}</span></span>
+      </summary>
+      <form method="post" action="${u('/owner/users/admin')}" class="stack cms-subform">
+        <div class="cms-cols-2">
+          ${field(v, { id: 'adm-name', name: 'name', label: t('name'), required: true, attrs: 'maxlength="50" autocomplete="name" placeholder="Full name"' })}
+          ${field(v, { id: 'adm-phone', name: 'phone', label: t('phone'), type: 'tel', required: true, attrs: 'maxlength="20" autocomplete="off" placeholder="09..."' })}
+          ${field(v, { id: 'adm-email', name: 'email', label: t('email'), type: 'email', attrs: 'maxlength="120" autocomplete="off" placeholder="admin@email.com (optional)"' })}
+          ${field(v, { id: 'adm-pw', name: 'password', label: t('password'), type: 'password', hint: t('passwordHint8'), required: true, attrs: 'minlength="8" maxlength="200" autocomplete="new-password"' })}
+        </div>
+        <button class="btn main">${icon('shield')}<span>${t('uAdminCreateBtn')}</span></button>
+      </form>
+    </details>
     <form method="get" action="${u('/owner/users')}" class="u-filter">
       <input name="q" value="${q}" placeholder="${t('uSearch')}" maxlength="80">
       <select name="role">
@@ -1964,8 +1980,8 @@ owner.get('/owner/users', async (c) => {
           <div class="u-id-row">
             ${row.avatar ? html`<img class="u-av" src="/avatar/${row.avatar}" width="44" height="44" alt="">` : html`<span class="u-av is-init">${(row.name || 'U').trim().slice(0, 2).toUpperCase()}</span>`}
             <div>
-              <b class="u-name-line">${row.name}${row.verified_buyer ? html` ${verifiedBadge(t('verBuyerBadge'))}` : ''}</b>
-              <span class="st ${row.role === 'staff' ? 'confirmed' : 'new'}">${row.role}</span>
+              <b class="u-name-line">${row.name}${row.verified_buyer ? html` ${verifiedBadge(t('verBuyerBadge'))}` : ''}${row.id === me(c).id ? html` <span class="st new">${t('uYouTag')}</span>` : ''}</b>
+              <span class="st ${row.role === 'staff' ? 'confirmed' : 'new'}">${row.role === 'staff' ? 'admin' : 'customer'}</span>
               <span class="st ${verified ? 'confirmed' : 'cancelled'}">${t(verified ? 'verBadge' : 'verUnverified')}</span>
               ${suspended ? html`<span class="st cancelled">${t('uSuspended')}</span>` : ''}
               <p class="soft">${localPhone(row.phone)}${row.email ? ` · ${row.email}` : ''} · ${ago(v.lang, row.created_at)}</p>
@@ -1988,20 +2004,58 @@ owner.get('/owner/users', async (c) => {
             <input name="reason" maxlength="80" placeholder="${t('uCoinsReason')}">
             <button class="btn">${t('uAdjustBtn')}</button>
           </form>
-          ${row.role !== 'staff' ? html`<div class="u-acts-end">
-            <form method="post" action="${u(`/owner/users/${row.id}/status`)}" data-confirm="${t(suspended ? 'uActivate' : 'uSuspend')}: ${row.name}">
+          <div class="u-acts-end">
+            <form method="post" action="${u(`/owner/users/${row.id}/role`)}" data-confirm="${t(row.role === 'staff' ? 'uAdminConfirmRemove' : 'uAdminConfirmMake')}">
+              <input type="hidden" name="role" value="${row.role === 'staff' ? 'customer' : 'staff'}">
+              <button class="btn ${row.role === 'staff' ? '' : 'main'}">${icon('shield')}<span>${t(row.role === 'staff' ? 'uRemoveAdmin' : 'uMakeAdmin')}</span></button>
+            </form>
+            ${row.role !== 'staff' ? html`<form method="post" action="${u(`/owner/users/${row.id}/status`)}" data-confirm="${t(suspended ? 'uActivate' : 'uSuspend')}: ${row.name}">
               <input type="hidden" name="status" value="${suspended ? 'active' : 'suspended'}">
               <button class="btn ${suspended ? 'main' : ''}">${t(suspended ? 'uActivate' : 'uSuspend')}</button>
             </form>
             <form method="post" action="${u(`/owner/users/${row.id}/delete`)}" data-confirm="${t('del')}: ${row.name}?">
               <button class="btn danger">${t('del')}</button>
-            </form>
-          </div>` : ''}
+            </form>` : ''}
+          </div>
         </div>` : ''}
       </li>`;
     })}</ul>
   </div>`;
   return page(c, { title: t('usersTab'), path: '/owner/users', body });
+});
+
+owner.post('/owner/users/admin', async (c) => {
+  const f = await c.req.formData();
+  const name = oneLine(str(f, 'name', 80));
+  const phone = phoneNumber(str(f, 'phone', 30).trim());
+  const rawEmail = str(f, 'email', 130).trim();
+  const email = rawEmail ? emailAddress(rawEmail) : '';
+  const pw = str(f, 'password', 201);
+  if (name.length < 2 || name.length > 50 || !phone || email === null || weakPassword(pw, [name, phone.slice(4)], 8)) {
+    return c.redirect(view(c).u('/owner/users?ok=adminBad'), 303);
+  }
+  const refCode = randomId(6).toUpperCase();
+  const made = await one<{ id: number }>(
+    "INSERT INTO users (role, name, phone, email, password, ref_code, created_at) VALUES ('staff', ?, ?, ?, ?, ?, ?) ON CONFLICT (phone) DO NOTHING RETURNING id",
+    name, phone, email, await hashPassword(pw), refCode, Date.now(),
+  );
+  if (!made) return c.redirect(view(c).u('/owner/users?ok=adminExists'), 303);
+  await logAudit(c, 'user.admin_create', `user:${made.id}`, `${name} (${phone})`);
+  return c.redirect(view(c).u('/owner/users?ok=adminAdded'), 303);
+});
+
+owner.post('/owner/users/:id{\\d+}/role', async (c) => {
+  const id = Number(c.req.param('id'));
+  if (id === me(c).id) return c.redirect(view(c).u('/owner/users'), 303);
+  const f = await c.req.formData();
+  const nextRole = str(f, 'role', 16) === 'staff' ? 'staff' : 'customer';
+  const target = await one<{ id: number; name: string; role: string }>('SELECT id, name, role FROM users WHERE id = ?', id);
+  if (target && target.role !== nextRole) {
+    await run('UPDATE users SET role = ? WHERE id = ?', nextRole, id);
+    if (nextRole === 'customer') await run('DELETE FROM sessions WHERE user_id = ?', id);
+    await logAudit(c, nextRole === 'staff' ? 'user.promote' : 'user.demote', `user:${id}`, `${target.name} -> ${nextRole}`);
+  }
+  return c.redirect(view(c).u('/owner/users?ok=roleUpdated'), 303);
 });
 
 owner.post('/owner/users/:id{\\d+}/status', async (c) => {

@@ -30,14 +30,66 @@ const nextOf = (x: string | undefined) => localPath(x, '');
 /** Customers are never sent on to the shop tools, and staff land there. */
 const landing = (v: V, who: Pick<User, 'role'>, next: string) => (who.role === 'staff' ? next || v.u('/owner') : next && !/^(\/am)?\/owner\b/i.test(next) ? next : v.u('/account'));
 
+function authShell(v: V, opts: { eyebrow: string; title: string; subtitle: string; body: unknown }) {
+  const { t, u } = v;
+  return html`<section class="wrap auth-wrap">
+  <div class="auth-card">
+    <aside class="auth-aside" aria-hidden="true">
+      <div class="auth-aside-top">
+        <a class="auth-brand" href="${u('/')}" tabindex="-1"><img src="/univa_logo_white.svg" width="150" height="50" alt="${config.name}"></a>
+        <span class="auth-loc-pill">HAWASSA · ETHIOPIA</span>
+      </div>
+      <div class="auth-aside-mid">
+        <h2>${t('authTagline')}</h2>
+        <ul class="auth-feats">
+          <li><span>${icon('box')}</span>${t('authFeat1')}</li>
+          <li><span>${icon('card')}</span>${t('authFeat2')}</li>
+          <li><span>${icon('shield')}</span>${t('authFeat3')}</li>
+        </ul>
+      </div>
+      <div class="auth-aside-foot">
+        <div class="auth-bank-row">
+          <img src="/banks/telebirr.svg" alt="" width="24" height="24">
+          <img src="/banks/cbe.svg" alt="" width="24" height="24">
+          <img src="/banks/boa.svg" alt="" width="24" height="24">
+          <img src="/banks/awash.svg" alt="" width="24" height="24">
+          <img src="/banks/dashen.svg" alt="" width="24" height="24">
+        </div>
+      </div>
+    </aside>
+    <div class="auth-main">
+      <div class="auth-head">
+        <span class="auth-eyebrow">${opts.eyebrow}</span>
+        <h1>${opts.title}</h1>
+        <p class="soft">${opts.subtitle}</p>
+      </div>
+      ${opts.body}
+    </div>
+  </div>
+</section>`;
+}
+
 function signInPage(c: C, o: { next: string; id?: string; error?: boolean }) {
   const v = view(c), { t, u } = v;
-  return page(c, { title: t('signIn'), path: '/sign-in', body: html`<div class="panel"><h1>${t('signIn')}</h1>${o.error ? html`<p class="alert" role="alert">${t('errSignIn')}</p>` : ''}
-<form method="post" action="${u('/sign-in')}" class="stack"><input type="hidden" name="next" value="${o.next}">
-${field(v, { name: 'id', label: t('phone'), value: o.id, type: 'tel', required: true, attrs: 'autocomplete="username" maxlength="20"' })}
-${field(v, { name: 'password', label: t('password'), type: 'password', required: true, attrs: 'autocomplete="current-password" maxlength="200"' })}
-<button class="btn main">${t('signIn')}</button></form>
-<p class="after"><a href="${u('/forgot')}">${t('forgot')}</a></p><p class="after">${t('noAccount')} <a href="${withNext(u('/sign-up'), o.next)}">${t('signUp')}</a></p></div>` }, o.error ? 401 : 200);
+  return page(c, {
+    title: t('signIn'),
+    path: '/sign-in',
+    body: authShell(v, {
+      eyebrow: t('authWelcomeBack'),
+      title: t('signIn'),
+      subtitle: t('authSignInSub'),
+      body: html`${o.error ? html`<p class="alert auth-alert" role="alert">${t('errSignIn')}</p>` : ''}
+<form method="post" action="${u('/sign-in')}" class="stack auth-form">
+  <input type="hidden" name="next" value="${o.next}">
+  ${field(v, { name: 'id', label: t('phone'), value: o.id, type: 'tel', required: true, attrs: 'autocomplete="username" maxlength="20" placeholder="09..."' })}
+  ${field(v, { name: 'password', label: t('password'), type: 'password', required: true, attrs: 'autocomplete="current-password" maxlength="200"' })}
+  <div class="auth-row-end"><a class="auth-forgot-link" href="${u('/forgot')}">${t('forgot')}</a></div>
+  <button class="btn main wide auth-submit">${t('signIn')} ${icon('arrow')}</button>
+</form>
+<div class="auth-div"><span>${t('authOr')}</span></div>
+<p class="auth-switch">${t('noAccount')} <a href="${withNext(u('/sign-up'), o.next)}">${t('signUp')}</a></p>`,
+    }),
+  }, o.error ? 401 : 200);
 }
 account.get('/sign-in', (c) => {
   const v = view(c), next = nextOf(c.req.query('next')), who = c.get('account');
@@ -59,14 +111,26 @@ account.post('/sign-out', async (c) => { await signOut(c); return c.redirect(vie
 
 function signUpPage(c: C, next: string, val: { name?: string; phone?: string } = {}, e: Record<string, string> = {}) {
   const v = view(c), { t, u } = v;
-  return page(c, { title: t('signUp'), path: '/sign-up', body: html`<div class="panel">${steps(v, 1)}<h1>${t('signUp')}</h1><p class="soft">${t('signUpNote')}</p>
-<form method="post" action="${u('/sign-up')}" class="stack"><input type="hidden" name="next" value="${next}">
-<div class="hp-field" aria-hidden="true"><label for="f-web">Website</label><input id="f-web" name="website" tabindex="-1" autocomplete="off"></div>
-${field(v, { name: 'name', label: t('name'), value: val.name, error: e.name, required: true, attrs: 'autocomplete="name" maxlength="50"' })}
-${field(v, { name: 'phone', label: t('phone'), value: val.phone, error: e.phone, hint: t('phoneHint'), type: 'tel', required: true, attrs: 'autocomplete="username" maxlength="20"' })}
-${field(v, { name: 'password', label: t('password'), error: e.password, hint: t('passwordHint8'), type: 'password', required: true, attrs: `autocomplete="new-password" minlength="${PW_MIN}" maxlength="200"` })}
-<button class="btn main">${t('signUp')}</button></form>
-<p class="after">${t('haveAccount')} <a href="${withNext(u('/sign-in'), next)}">${t('signIn')}</a></p></div>` }, Object.keys(e).length ? 400 : 200);
+  return page(c, {
+    title: t('signUp'),
+    path: '/sign-up',
+    body: authShell(v, {
+      eyebrow: t('authCreateHead'),
+      title: t('signUp'),
+      subtitle: t('signUpNote'),
+      body: html`${next ? steps(v, 1) : ''}
+<form method="post" action="${u('/sign-up')}" class="stack auth-form">
+  <input type="hidden" name="next" value="${next}">
+  <div class="hp-field" aria-hidden="true"><label for="f-web">Website</label><input id="f-web" name="website" tabindex="-1" autocomplete="off"></div>
+  ${field(v, { name: 'name', label: t('name'), value: val.name, error: e.name, required: true, attrs: 'autocomplete="name" maxlength="50"' })}
+  ${field(v, { name: 'phone', label: t('phone'), value: val.phone, error: e.phone, hint: t('phoneHint'), type: 'tel', required: true, attrs: 'autocomplete="username" maxlength="20" placeholder="09..."' })}
+  ${field(v, { name: 'password', label: t('password'), error: e.password, hint: t('passwordHint8'), type: 'password', required: true, attrs: `autocomplete="new-password" minlength="${PW_MIN}" maxlength="200"` })}
+  <button class="btn main wide auth-submit">${t('signUp')} ${icon('arrow')}</button>
+</form>
+<div class="auth-div"><span>${t('authOr')}</span></div>
+<p class="auth-switch">${t('haveAccount')} <a href="${withNext(u('/sign-in'), next)}">${t('signIn')}</a></p>`,
+    }),
+  }, Object.keys(e).length ? 400 : 200);
 }
 account.get('/sign-up', (c) => {
   const v = view(c), next = nextOf(c.req.query('next')), who = c.get('account');
@@ -105,13 +169,18 @@ account.get('/forgot', (c) => {
   return page(c, {
     title: t('forgot'),
     path: '/forgot',
-    body: html`<div class="panel"><h1>${t('forgot')}</h1><p>${t('forgotNote')}</p>
-      <form method="post" action="${u('/forgot')}" class="stack">
-        ${field(v, { name: 'phone', label: t('forgotId'), type: 'text', required: true, attrs: 'autocomplete="username" maxlength="120" autocapitalize="none" spellcheck="false"' })}
-        <button class="btn main">${t('forgotBtn')}</button>
-      </form>
-      ${supabaseAuthReady() ? html`<p class="below"><a href="${u('/forgot/code')}">${t('forgotHaveCode')}</a></p>` : ''}
-    </div>`,
+    body: authShell(v, {
+      eyebrow: t('authResetHead'),
+      title: t('forgot'),
+      subtitle: t('forgotNote'),
+      body: html`<form method="post" action="${u('/forgot')}" class="stack auth-form">
+  ${field(v, { name: 'phone', label: t('forgotId'), type: 'text', required: true, attrs: 'autocomplete="username" maxlength="120" autocapitalize="none" spellcheck="false" placeholder="09... or you@email.com"' })}
+  <button class="btn main wide auth-submit">${t('forgotBtn')} ${icon('arrow')}</button>
+</form>
+${supabaseAuthReady() ? html`<p class="auth-helper"><a href="${u('/forgot/code')}">${t('forgotHaveCode')}</a></p>` : ''}
+<div class="auth-div"><span>${t('authOr')}</span></div>
+<p class="auth-switch"><a href="${u('/sign-in')}">${t('authBackSignIn')}</a></p>`,
+    }),
   });
 });
 
@@ -168,15 +237,20 @@ function forgotCodePage(c: C, email = '', error?: string) {
   return page(c, {
     title: t('forgotCodeHead'),
     path: '/forgot/code',
-    body: html`<div class="panel"><h1>${t('forgotCodeHead')}</h1><p class="soft">${t('forgotCodeNote')}</p>
-      ${error ? html`<p class="alert" role="alert">${t(error as Parameters<typeof t>[0])}</p>` : ''}
-      <form method="post" action="${u('/forgot/code')}" class="stack">
-        ${field(v, { name: 'email', label: t('email'), type: 'email', value: email, required: true, attrs: 'autocomplete="email" maxlength="120"' })}
-        ${field(v, { name: 'code', label: t('resetCodeLbl'), type: 'text', required: true, attrs: 'autocomplete="one-time-code" maxlength="128" spellcheck="false"' })}
-        ${field(v, { name: 'password', label: t('newPassword'), hint: t('passwordHint8'), type: 'password', required: true, attrs: `autocomplete="new-password" minlength="${PW_MIN}" maxlength="200"` })}
-        <button class="btn main">${t('saveChanges')}</button>
-      </form>
-    </div>`,
+    body: authShell(v, {
+      eyebrow: t('authResetHead'),
+      title: t('forgotCodeHead'),
+      subtitle: t('forgotCodeNote'),
+      body: html`${error ? html`<p class="alert auth-alert" role="alert">${t(error as Parameters<typeof t>[0])}</p>` : ''}
+<form method="post" action="${u('/forgot/code')}" class="stack auth-form">
+  ${field(v, { name: 'email', label: t('email'), type: 'email', value: email, required: true, attrs: 'autocomplete="email" maxlength="120"' })}
+  ${field(v, { name: 'code', label: t('resetCodeLbl'), type: 'text', required: true, attrs: 'autocomplete="one-time-code" maxlength="128" spellcheck="false" placeholder="123456"' })}
+  ${field(v, { name: 'password', label: t('newPassword'), hint: t('passwordHint8'), type: 'password', required: true, attrs: `autocomplete="new-password" minlength="${PW_MIN}" maxlength="200"` })}
+  <button class="btn main wide auth-submit">${t('saveChanges')} ${icon('check')}</button>
+</form>
+<div class="auth-div"><span>${t('authOr')}</span></div>
+<p class="auth-switch"><a href="${u('/sign-in')}">${t('authBackSignIn')}</a></p>`,
+    }),
   }, error ? 400 : 200);
 }
 account.get('/forgot/code', (c) => forgotCodePage(c, c.req.query('email') ?? ''));
@@ -201,7 +275,21 @@ function resetPage(c: C, token: string, error?: string) {
   const v = view(c), { t, u } = v;
   c.header('Referrer-Policy', 'same-origin');
   c.header('Cache-Control', 'no-store');
-  return page(c, { title: t('newPassword'), path: '/forgot', body: html`<div class="panel"><h1>${t('newPassword')}</h1><form method="post" action="${u(`/reset/${token}`)}" class="stack">${field(v, { name: 'password', label: t('newPassword'), hint: t('passwordHint8'), error, type: 'password', required: true, attrs: `autocomplete="new-password" minlength="${PW_MIN}" maxlength="200"` })}<button class="btn main">${t('saveChanges')}</button></form></div>` }, error ? 400 : 200);
+  return page(c, {
+    title: t('newPassword'),
+    path: '/forgot',
+    body: authShell(v, {
+      eyebrow: t('authResetHead'),
+      title: t('newPassword'),
+      subtitle: t('passwordHint8'),
+      body: html`<form method="post" action="${u(`/reset/${token}`)}" class="stack auth-form">
+  ${field(v, { name: 'password', label: t('newPassword'), hint: t('passwordHint8'), error, type: 'password', required: true, attrs: `autocomplete="new-password" minlength="${PW_MIN}" maxlength="200"` })}
+  <button class="btn main wide auth-submit">${t('saveChanges')} ${icon('check')}</button>
+</form>
+<div class="auth-div"><span>${t('authOr')}</span></div>
+<p class="auth-switch"><a href="${u('/sign-in')}">${t('authBackSignIn')}</a></p>`,
+    }),
+  }, error ? 400 : 200);
 }
 account.get('/reset/:token{[\\w-]{43}}', async (c) => {
   limit(`reset:${clientIp(c)}`, 30, HOUR);
