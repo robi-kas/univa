@@ -170,6 +170,8 @@ const S = {
   authResetHead: ['Recover your account', 'መለያዎን ይመልሱ'],
   authBackSignIn: ['Back to sign in', 'ወደ መግቢያ ተመለስ'],
   authOr: ['or', 'ወይም'],
+  pwaInstall: ['Install app', 'መተግበሪያውን ጫን'],
+  pwaIosHint: ['Tap Share ↑ then “Add to Home Screen” to install UNIVA.', 'ለመጫን Share ↑ የሚለውን ተጭነው “Add to Home Screen” ይምረጡ።'],
   avatarHead: ['Profile photo', 'የመገለጫ ፎቶ'], avatarHint: ['JPG, PNG or WebP, max 2 MB.', 'JPG፣ PNG ወይም WebP፣ ከ2 MB በታች።'],
   avatarUpload: ['Upload photo', 'ፎቶ ጫን'], avatarRemove: ['Remove photo', 'ፎቶ አውጣ'],
   ok_avatar: ['Profile photo updated.', 'የመገለጫ ፎቶዎ ተዘምኗል።'], ok_badavatar: ['Please upload a JPG, PNG or WebP image under 2 MB.', 'እባክዎ ከ2 MB በታች የሆነ JPG፣ PNG ወይም WebP ምስል ይጫኑ።'],

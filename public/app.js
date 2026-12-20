@@ -2944,4 +2944,41 @@ initProgressBars();
     if (e.defaultPrevented || !f || 'sweepPay' in f.dataset || f.target) return;
     showLoaderSoon();
   });
+
+  // PWA Service Worker + Install App shortcut button (Android native prompt + iPhone guide)
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});
+    });
+  }
+  const installBtn = document.querySelector('[data-pwa-install]');
+  if (installBtn) {
+    const isStandalone = window.matchMedia?.('(display-mode: standalone)').matches || window.navigator.standalone === true;
+    const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent) && !window.MSStream;
+    let deferredPrompt = null;
+    if (!isStandalone) {
+      if (isIos) installBtn.hidden = false;
+      window.addEventListener('beforeinstallprompt', (e) => {
+        e.preventDefault();
+        deferredPrompt = e;
+        installBtn.hidden = false;
+      });
+      window.addEventListener('appinstalled', () => {
+        deferredPrompt = null;
+        installBtn.hidden = true;
+      });
+      installBtn.addEventListener('click', async () => {
+        if (deferredPrompt) {
+          deferredPrompt.prompt();
+          try { await deferredPrompt.userChoice; } catch {}
+          deferredPrompt = null;
+          installBtn.hidden = true;
+          return;
+        }
+        const hint = installBtn.dataset.iosHint || 'Tap Share then Add to Home Screen.';
+        if (typeof window.glassToast === 'function') window.glassToast(hint, 'info');
+        else alert(hint);
+      });
+    }
+  }
 })();

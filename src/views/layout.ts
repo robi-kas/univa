@@ -194,6 +194,9 @@ export async function page(c: C, p: Page, status: 200 | 400 | 401 | 403 | 404 | 
 <title>${title}</title>
 ${desc ? html`<meta name="description" content="${desc}">` : ''}
 <meta name="application-name" content="${brand}">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="${brand}">
 <meta name="format-detection" content="telephone=no">
 ${p.index ? html`<meta name="robots" content="${robots}">
@@ -274,6 +277,7 @@ ${(() => {
         <a class="gm-item" role="menuitem" href="${u('/ordering')}" ${p.path === '/ordering' ? 'aria-current=page' : ''}>${icon('box')}<span>${t('howTo')}</span></a>
         <a class="gm-item" role="menuitem" href="${u('/faq')}" ${p.path === '/faq' ? 'aria-current=page' : ''}>${icon('chat')}<span>${t('faq')}</span></a>
         ${user ? html`<div class="gm-sep" role="separator"></div><a class="gm-item" role="menuitem" href="${u('/owner')}">${icon('check')}<span>${t('orders')}</span>${c.get('newOrders') ? html`<b class="dot">${c.get('newOrders')}</b>` : ''}</a>` : ''}
+        <button type="button" class="gm-item gm-install" role="menuitem" hidden data-pwa-install data-ios-hint="${t('pwaIosHint')}">${icon('phone')}<span>${t('pwaInstall')}</span></button>
         <div class="gm-sep" role="separator"></div>
         <div class="gm-theme" role="none">
           <button type="button" class="gm-theme-ico" data-set-theme="dark" aria-label="${t('themeDark')}">${icon('moon')}</button>

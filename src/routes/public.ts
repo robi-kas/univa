@@ -1146,18 +1146,29 @@ files.get('/manifest.webmanifest', async (c) => {
   const s = await settings().catch(() => ({} as Awaited<ReturnType<typeof settings>>));
   const name = s.siteName || config.name;
   return c.json({
+    id: '/',
     name,
     short_name: name,
     description: s.taglineEn || 'Online marketplace in Hawassa, Sidama — delivery across Ethiopia.',
     start_url: '/',
+    scope: '/',
     display: 'standalone',
-    background_color: '#ffffff',
+    orientation: 'portrait',
+    background_color: '#0b0b0e',
     theme_color: '#0b0b0e',
     lang: 'en',
     categories: ['shopping', 'lifestyle'],
     icons: [
-      { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
-      { src: '/icon-512.png', sizes: '512x512', type: 'image/png' },
+      { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+      { src: '/icon-192.png', sizes: '192x192', type: 'image/png', purpose: 'maskable' },
+      { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+      { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+    ],
+    shortcuts: [
+      { name: 'Shop all', short_name: 'Shop', url: '/shop', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+      { name: 'My bag', short_name: 'Bag', url: '/bag', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+      { name: 'My orders', short_name: 'Orders', url: '/account/orders', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
+      { name: 'Rewards', short_name: 'Rewards', url: '/rewards', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
     ],
   }, 200, { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
 });
