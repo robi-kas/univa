@@ -2397,8 +2397,6 @@ initProgressBars();
       const f = e.target;
       if (!('cookieForm' in f.dataset)) return;
       e.preventDefault();
-      const choice = f.elements.choice?.value === 'all' ? 'all' : 'essential';
-      document.cookie = `consent=${choice}; Path=/; Max-Age=31536000; SameSite=Lax`;
       fetch(f.action, { method: 'POST', body: new FormData(f), headers: { Accept: 'application/json' } }).catch(() => {});
       if (window.gsap && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         window.gsap.to(cb, { y: 20, opacity: 0, duration: 0.24, ease: 'power2.in', onComplete: () => cb.remove() });

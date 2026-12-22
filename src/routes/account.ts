@@ -55,8 +55,8 @@ function authShell(v: V, opts: { eyebrow: string; title: string; subtitle: strin
           <div class="auth-aside-foot">
             <div class="auth-bank-row">
               <img src="/banks/telebirr.svg" alt="" width="24" height="24">
-              <img src="/banks/cbe.svg" alt="" width="24" height="24">
-              <img src="/banks/boa.svg" alt="" width="24" height="24">
+              <img src="/banks/cbe.webp" alt="" width="24" height="24">
+              <img src="/banks/boa.webp" alt="" width="24" height="24">
               <img src="/banks/awash.svg" alt="" width="24" height="24">
               <img src="/banks/dashen.svg" alt="" width="24" height="24">
             </div>

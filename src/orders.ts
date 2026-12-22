@@ -86,7 +86,7 @@ async function attempt<T>(fn: () => Promise<T>): Promise<T | 'short'> {
 type New = Pick<Order, 'tg_chat' | 'pid' | 'name' | 'phone' | 'method' | 'address' | 'note' | 'contact' | 'reach' | 'email' | 'lang'> & { user_id: number; bank_id?: number | null; provider?: string; delivery_zone_id?: number | null; delivery_fee?: number; promo_code?: string; promo_discount?: number; coins_used?: number; coin_discount?: number };
 const MAX_OPEN = 3;
 /** The pieces are held for an hour while the customer pays, so nobody pays for something that is gone. */
-export async function placeOrder(o: New, bag: BagLine[], seenTotal: number): Promise<'ok' | 'changed' | 'many'> {
+export async function placeOrder(o: New, bag: BagLine[], seenTotal: number): Promise<'ok' | 'changed' | 'demo' | 'many'> {
   const r = await attempt(async () => {
     if (await orderBy(o.pid)) return 'ok'; // the same form sent twice is one order
     if ((await one<{ n: number }>("SELECT count(*) AS n FROM orders WHERE user_id = ? AND status = 'new'", o.user_id))!.n >= MAX_OPEN) return 'many';
@@ -94,7 +94,21 @@ export async function placeOrder(o: New, bag: BagLine[], seenTotal: number): Pro
     const pDisc = Math.max(0, Math.min(itemsTotal, o.promo_discount ?? 0));
     const cDisc = Math.max(0, Math.min(itemsTotal - pDisc, o.coin_discount ?? 0));
     const total = Math.max(0, itemsTotal - pDisc - cDisc + fee), now = Date.now();
-    if (!rows.length || rows.length !== bag.length || itemsTotal !== seenTotal || rows.some((r) => r.qty > r.left || (config.prod && r.item.demo))) return 'changed';
+    if (config.prod && rows.some((x) => x.item.demo)) {
+      console.warn(new Date().toISOString(), 'order rejected: demo_item', { pid: o.pid, user: o.user_id });
+      return 'demo';
+    }
+    if (!rows.length || rows.length !== bag.length || itemsTotal !== seenTotal || rows.some((x) => x.qty > x.left)) {
+      console.warn(new Date().toISOString(), 'order rejected: bag_changed', {
+        pid: o.pid,
+        bagLen: bag.length,
+        rowsLen: rows.length,
+        itemsTotal,
+        seenTotal,
+        short: rows.filter((x) => x.qty > x.left).map((x) => ({ pid: x.pid, qty: x.qty, left: x.left })),
+      });
+      return 'changed';
+    }
     const { id } = (await one<{ id: number }>('INSERT INTO orders (pid, user_id, tg_chat, tg_due, name, phone, method, address, note, contact, reach, email, lang, held, hold_until, total, bank_id, provider, delivery_zone_id, delivery_fee, promo_code, promo_discount, coins_used, coin_discount, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',
       o.pid, o.user_id, o.tg_chat, o.tg_chat === null ? 0 : 1, o.name, o.phone, o.method, o.address, o.note, o.contact, o.reach, o.email, o.lang, 1, now + HOLD_MIN * 60_000, total, o.bank_id ?? null, o.provider ?? 'telebirr', o.method === 'delivery' ? (o.delivery_zone_id ?? null) : null, fee, o.promo_code ?? '', pDisc, o.coins_used ?? 0, cDisc, now, now))!;
     for (const r of rows) await run('INSERT INTO order_lines (order_id, item_id, title, size, price, qty) VALUES (?,?,?,?,?,?)', id, r.item.id, r.item.title, r.sizeName, r.item.price, r.qty);

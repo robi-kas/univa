@@ -83,7 +83,7 @@ app.use(serveStatic({
       c.header('Service-Worker-Allowed', '/');
       return;
     }
-    c.header('Cache-Control', /\.woff2$/.test(path) || c.req.query('v') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600');
+    c.header('Cache-Control', /\.woff2$/.test(path) || path.includes('/banks/') || c.req.query('v') ? 'public, max-age=31536000, immutable' : 'public, max-age=3600');
   },
 }));
 

@@ -25,7 +25,7 @@ export const ET_REGIONS: EtRegion[] = [
       { id: 'hula', en: 'Hula (Hagereselam)', am: 'ሁላ (ሀገረሰላም)' },
       { id: 'wondo-genet', en: 'Wondo Genet', am: 'ወንዶ ገነት' },
       { id: 'arbegona', en: 'Arbegona', am: 'አርበጎና' },
-      { id: 'dilla-zuria', en: 'Dore Bafana', am: 'ዶሬ ባፋና' },
+      { id: 'dore-bafana', en: 'Dore Bafana', am: 'ዶሬ ባፋና' },
     ],
   },
   {

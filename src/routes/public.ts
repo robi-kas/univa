@@ -70,7 +70,7 @@ const storeLd = async (lang: 'en' | 'am' = 'en') => {
 pub.post('/consent', async (c) => {
   const f = await c.req.formData();
   const choice = str(f, 'choice', 16) === 'all' ? 'all' : 'essential';
-  setCookie(c, 'consent', choice, { path: '/', maxAge: 365 * 86400, sameSite: 'Lax', secure: config.secure });
+  setCookie(c, 'consent', choice, { path: '/', maxAge: 365 * 86400, sameSite: 'Lax', httpOnly: true, secure: config.secure });
   if ((c.req.header('accept') || '').includes('application/json')) return c.json({ ok: true, choice });
   const back = str(f, 'back', 200);
   return c.redirect(back.startsWith('/') && !back.startsWith('//') ? view(c).u(back) : view(c).u('/'), 303);
@@ -84,6 +84,14 @@ pub.post('/ad/:id{\\d+}/seen', async (c) => {
 pub.post('/ad/:id{\\d+}/click', async (c) => {
   await trackAdClick(Number(c.req.param('id')));
   return c.json({ ok: true });
+});
+pub.get('/ad/:id{\\d+}/click', async (c) => {
+  const id = Number(c.req.param('id'));
+  const ad = await one<{ cta_url: string }>('SELECT cta_url FROM ads WHERE id = ?', id);
+  if (!ad) throw new HTTPException(404);
+  await trackAdClick(id);
+  const url = ad.cta_url?.trim() || '/';
+  return c.redirect(/^(https?:\/\/|\/)/.test(url) ? url : '/', 302);
 });
 
 pub.get('/', async (c) => {
@@ -152,7 +160,7 @@ ${inlineAd ? html`<section class="wrap ad-inline-wrap" data-ad-card="${inlineAd.
     ${inlineUrl && inlineCta ? html`<a class="btn main ad-cta" href="${inlineUrl}" data-ad-click="${u(`/ad/${inlineAd.id}/click`)}"${inlineAd.scope === 'external' ? html` target="_blank" rel="sponsored noopener noreferrer"` : ''}>${inlineCta} ${icon('arrow')}</a>` : ''}
   </div>
 </section>` : ''}
-<section class="safety-strip"><div class="cta-panel"><span class="safety-icon">${icon('check')}</span><div class="safety-copy"><strong>${t('stripTitle')}</strong><p>${t('stripPay')}</p><div class="bank-trust-strip" aria-label="Accepted Ethiopian banks and wallets"><img src="/banks/telebirr.svg" alt="telebirr" width="28" height="28" loading="lazy"><img src="/banks/cbe.svg" alt="Commercial Bank of Ethiopia" width="28" height="28" loading="lazy"><img src="/banks/boa.svg" alt="Bank of Abyssinia" width="28" height="28" loading="lazy"><img src="/banks/awash.svg" alt="Awash Bank" width="28" height="28" loading="lazy"><img src="/banks/dashen.svg" alt="Dashen Bank" width="28" height="28" loading="lazy"></div></div><a class="btn main" href="${u('/ordering')}">${t('howTo')} ${icon('arrow')}</a></div></section>`,
+<section class="safety-strip"><div class="cta-panel"><span class="safety-icon">${icon('check')}</span><div class="safety-copy"><strong>${t('stripTitle')}</strong><p>${t('stripPay')}</p><div class="bank-trust-strip" aria-label="Accepted Ethiopian banks and wallets"><img src="/banks/telebirr.svg" alt="telebirr" width="28" height="28" loading="lazy"><img src="/banks/cbe.webp" alt="Commercial Bank of Ethiopia" width="28" height="28" loading="lazy"><img src="/banks/boa.webp" alt="Bank of Abyssinia" width="28" height="28" loading="lazy"><img src="/banks/awash.svg" alt="Awash Bank" width="28" height="28" loading="lazy"><img src="/banks/dashen.svg" alt="Dashen Bank" width="28" height="28" loading="lazy"></div></div><a class="btn main" href="${u('/ordering')}">${t('howTo')} ${icon('arrow')}</a></div></section>`,
   });
 });
 
@@ -396,8 +404,8 @@ async function itemPage(c: C, i: Item) {
   </ul>
   <div class="bank-trust-strip is-pd" aria-label="Accepted Ethiopian banks and wallets">
     <img src="/banks/telebirr.svg" alt="telebirr" width="26" height="26" loading="lazy">
-    <img src="/banks/cbe.svg" alt="Commercial Bank of Ethiopia" width="26" height="26" loading="lazy">
-    <img src="/banks/boa.svg" alt="Bank of Abyssinia" width="26" height="26" loading="lazy">
+    <img src="/banks/cbe.webp" alt="Commercial Bank of Ethiopia" width="26" height="26" loading="lazy">
+    <img src="/banks/boa.webp" alt="Bank of Abyssinia" width="26" height="26" loading="lazy">
     <img src="/banks/awash.svg" alt="Awash Bank" width="26" height="26" loading="lazy">
     <img src="/banks/dashen.svg" alt="Dashen Bank" width="26" height="26" loading="lazy">
   </div>
@@ -597,7 +605,7 @@ async function orderBox(c: C, total: number, bad: boolean, val: Partial<OrderFor
       </label>`;
     })}</div>
   </fieldset>` : ''}
-  ${field(v, { name: 'promo_code', label: t('promoLbl'), value: val.promo_code ?? '', error: e.promo_code, attrs: 'maxlength="24" placeholder="UNIVA15" autocomplete="off"' })}
+  ${field(v, { name: 'promo_code', label: t('promoLbl'), value: val.promo_code ?? '', error: e.promo_code, attrs: 'maxlength="24" placeholder="Enter code" autocomplete="off"' })}
   ${maxCoinDisc > 0 ? html`<label class="check co-coins"><input type="checkbox" name="use_coins" value="1" ${val.use_coins ? 'checked' : ''}> <span>${t('useCoins', { n: maxCoinDisc, amt: money(v.lang, maxCoinDisc) })}</span></label>` : ''}
   ${field(v, { name: 'note', label: t('note'), value: val.note, attrs: 'maxlength="300"' })}
   <button class="btn main wide" ${bad ? 'disabled' : ''}>${t('goPay')}</button>
@@ -608,7 +616,7 @@ async function bagPage(c: C, val: Partial<OrderForm> = {}, e: Record<string, str
   const mine = who ? await ordersOf(who.id, 3) : [];
   if (rows.length !== c.get('bag').length) writeBag(c, rows);
   return page(c, { title: t('yourBag'), path: '/bag', body: html`<div class="wrap page-top"><h1>${t('yourBag')}</h1>
-${Object.keys(e).length ? html`<p class="alert" role="alert">${t(e.bag ? 'bagChanged' : e.many ? 'errMany' : 'fixErrors')}</p>` : ''}
+${Object.keys(e).length ? html`<p class="alert" role="alert">${t(e.demo ? 'bagDemo' : e.bag ? 'bagChanged' : e.many ? 'errMany' : 'fixErrors')}</p>` : ''}
 ${mine.length ? html`<section class="box recent"><h2>${t('myOrders')}</h2><ul class="lines">${mine.map((o) => html`<li><a href="${u(`/order/${o.pid}`)}">${t('orderNo', { n: o.id })}</a><span>${t(stateKey(o))}</span></li>`)}</ul></section>` : ''}
 ${!rows.length ? html`<div class="empty"><p>${t('bagEmpty')}</p><a class="btn main" href="${u('/shop')}">${t('allItems')}</a></div>` : html`<div class="checkout"><div><ul class="mine">${rows.map((r) => html`<li>${r.item.photo ? html`<img src="/photo/${r.item.photo}-p.webp" width="96" height="120" alt="">` : html`<span class="ph"></span>`}
   <div><h2><a href="${u('/item/' + slugOf(r.item))}">${r.item.title}</a></h2><p class="meta"><span>${t('size')}: ${sizeName(v.lang, r.sizeName)}</span><span>${money(v.lang, r.item.price)}</span></p>${r.qty > r.left ? html`<p class="err">${r.left ? t('onlyLeft', { n: r.left }) : t('soldOut')}</p>` : ''}</div>
@@ -618,9 +626,9 @@ ${!rows.length ? html`<div class="empty"><p>${t('bagEmpty')}</p><a class="btn ma
 <div class="box"><h2>${t('orderHead')}</h2>${await orderBox(c, total, bad, val, e)}</div></div>`}</div>` }, Object.keys(e).length ? 400 : 200);
 }
 /** Puts one piece in the list. The bag holds codes only, so nothing here needs to be trusted later. */
-async function putIn(bag: BagLine[], pid: string, size: number): Promise<'added' | 'gone' | 'full'> {
+async function putIn(bag: BagLine[], pid: string, size: number): Promise<'added' | 'maxed' | 'gone' | 'full'> {
   const [row] = await fillBag([{ pid, size, qty: 1 }]), line = bag.find((b) => b.pid === pid && b.size === size);
-  if (!row || row.left <= (line?.qty ?? 0)) return row && line ? 'added' : 'gone';
+  if (!row || row.left <= (line?.qty ?? 0)) return row && line ? 'maxed' : 'gone';
   if (!line && bag.length >= MAX_LINES) return 'full';
   if (line) line.qty = Math.min(line.qty + 1, MAX_QTY);
   else bag.push({ pid, size, qty: 1 });
@@ -709,7 +717,7 @@ pub.post('/order', async (c) => {
   // Orders that hold pieces are scarcer, so one person cannot empty the shop.
   limit(`hold:${clientIp(c)}`, 10, HOUR);
   const r = await placeOrder({ pid: key, user_id: who.id, name: who.name, phone: who.phone, method: 'delivery', address: composed.formatted, note: clean(val.note), contact: who.contact, reach: who.reach, email: who.email, tg_chat: who.tg_chat, lang: v.lang, bank_id: chosenBank?.id ?? null, provider: chosenBank?.provider ?? 'telebirr', delivery_zone_id: chosenZone?.id ?? null, delivery_fee: chosenZone?.fee ?? 0, promo_code: promoCode, promo_discount: promoDiscount, coins_used: coinsUsed, coin_discount: coinsUsed }, c.get('bag'), itemsTotal);
-  if (r !== 'ok') return bagPage(c, val, r === 'many' ? { many: 'x' } : { bag: 'x' });
+  if (r !== 'ok') return bagPage(c, val, r === 'many' ? { many: 'x' } : r === 'demo' ? { demo: 'x' } : { bag: 'x' });
   const created = await orderBy(key);
   if (created && promoId) await consumePromo(promoId, who.id, created.id, promoDiscount).catch(() => {});
   if (created && coinsUsed > 0) await awardCoins(who.id, -coinsUsed, 'spend', `order:${created.id}`, `Used on Order #${created.id}`).catch(() => {});
@@ -1171,6 +1179,10 @@ files.get('/manifest.webmanifest', async (c) => {
       { name: 'Rewards', short_name: 'Rewards', url: '/rewards', icons: [{ src: '/icon-192.png', sizes: '192x192' }] },
     ],
   }, 200, { 'Content-Type': 'application/manifest+json; charset=utf-8', 'Cache-Control': 'public, max-age=3600' });
+});
+files.get('/.well-known/security.txt', (c) => {
+  const email = config.contactEmail || 'security@univa.et';
+  return c.text(`Contact: mailto:${email}\nCanonical: ${config.origin}/.well-known/security.txt\nPreferred-Languages: en, am\nExpires: 2027-12-31T23:59:59.000Z\n`);
 });
 files.get('/robots.txt', (c) => {
   const priv = ['/bag', '/saved', '/account', '/owner', '/order', '/ticket', '/sign-in', '/sign-up', '/welcome', '/forgot', '/reset', '/rewards'];
