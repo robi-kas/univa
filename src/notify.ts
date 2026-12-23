@@ -46,7 +46,6 @@ export async function telegram<T>(token: string, method: string, body: object = 
 const escTg = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 /** Owner's Telegram Premium custom emoji IDs (shared by message <tg-emoji> tags and button icon_custom_emoji_id). */
 export const TG_EMOJI_ID = {
-  univa: '5861713954752962445',
   bag: '5377660214096974712',
   pickup: '5278702045883292456',
   ok: '5398001711786762757',
@@ -73,7 +72,6 @@ export const TG_EMOJI_ID = {
 const ce = (id: string, fallback: string) => `<tg-emoji emoji-id="${id}">${fallback}</tg-emoji>`;
 /** Owner's Telegram Premium custom emoji map (with exact registered fallback emojis). */
 export const TG_EMOJI = {
-  univa: ce(TG_EMOJI_ID.univa, '🛍️'),
   bag: ce(TG_EMOJI_ID.bag, '🛍'),
   pickup: ce(TG_EMOJI_ID.pickup, '🛍'),
   ok: ce(TG_EMOJI_ID.ok, '✅'),
@@ -150,7 +148,7 @@ function text(orders: Order[], lines: Map<number, Line[]>): string {
   const bad = orders.filter((o) => o.status === 'new').length;
   const paid = orders.length - bad;
   if (orders.length > 3) {
-    return `${TG_EMOJI.univa} <b>UNIVA · Order Summary</b>\n<blockquote>${TG_EMOJI.ok} <b>${paid} paid</b> orders ready\n${TG_EMOJI.warn} <b>${bad} pending</b> payments to check\n${TG_EMOJI.ok} <b>${paid} የተከፈሉ</b> · ${TG_EMOJI.pending} <b>${bad} የሚታዩ</b> ክፍያዎች</blockquote>\n\n${linkCard}`;
+    return `${TG_EMOJI.bag} <b>UNIVA · Order Summary</b>\n<blockquote>${TG_EMOJI.ok} <b>${paid} paid</b> orders ready\n${TG_EMOJI.warn} <b>${bad} pending</b> payments to check\n${TG_EMOJI.ok} <b>${paid} የተከፈሉ</b> · ${TG_EMOJI.pending} <b>${bad} የሚታዩ</b> ክፍያዎች</blockquote>\n\n${linkCard}`;
   }
   return orders.map((o) => {
     const bankName = providerInfo(o.provider).name;
@@ -216,7 +214,7 @@ export async function notify(): Promise<void> {
     if (!orders.length) return;
     await sendTgHtml(l.token, l.chat, text(orders, await linesOfAll(orders.map((o) => o.id))), {
       link_preview_options: { is_disabled: true },
-      ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: 'Open Admin Orders', path: '/owner', icon: 'receipt', style: 'primary' }, { text: 'Open Shop', path: '/shop', icon: 'univa', style: 'success' }]]) } : {}),
+      ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: 'Open Admin Orders', path: '/owner', icon: 'receipt', style: 'primary' }, { text: 'Open Shop', path: '/shop', icon: 'bag', style: 'success' }]]) } : {}),
     });
     for (const o of orders) await run('UPDATE orders SET notified = 1 WHERE id = ? AND status = ? AND check_why = ?', o.id, o.status, o.check_why); // newer news is sent next
     lastError = '';
@@ -295,7 +293,7 @@ export function orderTextTg(o: Order, lines: Line[], s: Settings): string {
   ].join('\n');
   const orderUrl = config.origin + href(l, `/order/${o.pid}`);
   return [
-    `${TG_EMOJI.univa} <b>${escTg(l === 'am' ? config.nameAm : config.name)} · <code>#${o.id}</code></b>`,
+    `${TG_EMOJI.bag} <b>${escTg(l === 'am' ? config.nameAm : config.name)} · <code>#${o.id}</code></b>`,
     `${statusCustomEmoji(o)} <b>${escTg(t(l, stateKey(o)))}</b>`,
     ...(o.ticket_code ? [`${TG_EMOJI.receipt} <b>${l === 'am' ? 'ቲኬት' : 'Ticket'}:</b> <code>${escTg(o.ticket_code)}</code>`] : []),
     '',
@@ -310,7 +308,7 @@ async function send(way: Way, o: Order, tg: Link | null, wa: WaLink | null, mail
   const lines = await linesOf(o.id), s = await settings();
   if (way === 'telegram') await sendTgHtml(tg!.token, o.tg_chat!, orderTextTg(o, lines, s), {
     link_preview_options: { is_disabled: true },
-    ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: o.lang === 'am' ? 'ትዕዛዝና ቲኬት ይዩ' : 'View Order & Ticket', path: href(o.lang, `/order/${o.pid}`), icon: 'receipt', style: 'primary' }], [{ text: o.lang === 'am' ? 'ሱቅ ክፈት' : 'Open Shop', path: href(o.lang, '/shop'), icon: 'univa', style: 'success' }]]) } : {}),
+    ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: o.lang === 'am' ? 'ትዕዛዝና ቲኬት ይዩ' : 'View Order & Ticket', path: href(o.lang, `/order/${o.pid}`), icon: 'receipt', style: 'primary' }], [{ text: o.lang === 'am' ? 'ሱቅ ክፈት' : 'Open Shop', path: href(o.lang, '/shop'), icon: 'bag', style: 'success' }]]) } : {}),
   });
   else if (way === 'whatsapp') await sendWa(wa!, o.reach, [String(o.id), t(o.lang, stateKey(o)), lines.map((x) => `${x.qty} × ${x.title}, ${sizeName(o.lang, x.size)}`).join('; '), money(o.lang, o.total), handover(o, s).join('. '), config.origin + href(o.lang, `/order/${o.pid}`)]);
   // Anybody can type an address, so one address gets only so many emails from us a day.
@@ -388,7 +386,7 @@ export async function onMessage(x: Update): Promise<{ chat: number; text: string
       ...(askPhone
         ? { reply_markup: { keyboard: [[{ text: 'Share phone number', request_contact: true, icon_custom_emoji_id: TG_EMOJI_ID.phone, style: 'primary' }]], resize_keyboard: true, one_time_keyboard: true } }
         : webAppOrigin()
-          ? { reply_markup: miniAppKeyboard([[{ text: 'Open Shop', path: '/shop', icon: 'univa', style: 'success' }, { text: 'My Orders', path: '/account/orders', icon: 'receipt', style: 'primary' }], [{ text: 'Rewards', path: '/rewards', icon: 'done' }]]) }
+          ? { reply_markup: miniAppKeyboard([[{ text: 'Open Shop', path: '/shop', icon: 'bag', style: 'success' }, { text: 'My Orders', path: '/account/orders', icon: 'receipt', style: 'primary' }], [{ text: 'Rewards', path: '/rewards', icon: 'done' }]]) }
           : {}),
     };
   }
@@ -398,8 +396,8 @@ export async function onMessage(x: Update): Promise<{ chat: number; text: string
   if (cmd === '/shop') {
     return {
       chat: chat.id,
-      text: `${TG_EMOJI.univa} <b>UNIVA Shop</b>\n<blockquote>Browse the latest drops right inside Telegram!\nዩኒቫን በቴሌግራም ውስጥ ይሸምቱ!</blockquote>\n\n${tgLinkCard(`${config.origin}/shop`, 'Open UNIVA Shop')}`,
-      ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: 'Open UNIVA Shop', path: '/shop', icon: 'univa', style: 'success' }], [{ text: 'My Bag', path: '/bag', icon: 'pickup' }, { text: 'Rewards', path: '/rewards', icon: 'done' }]]) } : {}),
+      text: `${TG_EMOJI.bag} <b>UNIVA Shop</b>\n<blockquote>Browse the latest drops right inside Telegram!\nዩኒቫን በቴሌግራም ውስጥ ይሸምቱ!</blockquote>\n\n${tgLinkCard(`${config.origin}/shop`, 'Open UNIVA Shop')}`,
+      ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: 'Open UNIVA Shop', path: '/shop', icon: 'bag', style: 'success' }], [{ text: 'My Bag', path: '/bag', icon: 'pickup' }, { text: 'Rewards', path: '/rewards', icon: 'done' }]]) } : {}),
     };
   }
   if (cmd === '/orders') {
@@ -414,9 +412,9 @@ export async function onMessage(x: Update): Promise<{ chat: number; text: string
       chat: chat.id,
       text: isAdminChat
         ? `${TG_EMOJI.lock} <b>UNIVA Admin Console</b>\n<blockquote>Manage orders, payments, and store analytics.\nየዩኒቫ አድሚን ፓነልን ይክፈቱ።</blockquote>\n\n${tgLinkCard(`${config.origin}/owner`, 'Open Admin Console')}`
-        : `${TG_EMOJI.univa} <b>UNIVA Shop</b>\n<blockquote>Browse the latest drops right inside Telegram!</blockquote>\n\n${tgLinkCard(`${config.origin}/shop`, 'Open UNIVA Shop')}`,
+        : `${TG_EMOJI.bag} <b>UNIVA Shop</b>\n<blockquote>Browse the latest drops right inside Telegram!</blockquote>\n\n${tgLinkCard(`${config.origin}/shop`, 'Open UNIVA Shop')}`,
       ...(webAppOrigin()
-        ? { reply_markup: miniAppKeyboard(isAdminChat ? [[{ text: 'Admin Orders', path: '/owner', icon: 'receipt', style: 'primary' }, { text: 'Dashboard', path: '/owner/dashboard', icon: 'lock' }], [{ text: 'Open Shop', path: '/shop', icon: 'univa', style: 'success' }]] : [[{ text: 'Open Shop', path: '/shop', icon: 'univa', style: 'success' }]]) }
+        ? { reply_markup: miniAppKeyboard(isAdminChat ? [[{ text: 'Admin Orders', path: '/owner', icon: 'receipt', style: 'primary' }, { text: 'Dashboard', path: '/owner/dashboard', icon: 'lock' }], [{ text: 'Open Shop', path: '/shop', icon: 'bag', style: 'success' }]] : [[{ text: 'Open Shop', path: '/shop', icon: 'bag', style: 'success' }]]) }
         : {}),
     };
   }
@@ -424,10 +422,10 @@ export async function onMessage(x: Update): Promise<{ chat: number; text: string
   if (!o) {
     return {
       chat: chat.id,
-      text: `${TG_EMOJI.univa} <b>Welcome to UNIVA · ዩኒቫ</b>\n<blockquote>${escTg(t('en', 'tgHello'))}\n\n${escTg(t('am', 'tgHello'))}</blockquote>`,
+      text: `${TG_EMOJI.wave} <b>Welcome to UNIVA · ዩኒቫ</b>\n<blockquote>${escTg(t('en', 'tgHello'))}\n\n${escTg(t('am', 'tgHello'))}</blockquote>`,
       ...(webAppOrigin() ? { reply_markup: miniAppKeyboard(isAdminChat
-        ? [[{ text: 'Open UNIVA Shop', path: '/shop', icon: 'univa', style: 'success' }], [{ text: 'Admin Orders', path: '/owner', icon: 'receipt', style: 'primary' }, { text: 'Dashboard', path: '/owner/dashboard', icon: 'lock' }]]
-        : [[{ text: 'Open UNIVA Shop', path: '/shop', icon: 'univa', style: 'success' }], [{ text: 'My Orders', path: '/account/orders', icon: 'receipt', style: 'primary' }, { text: 'Rewards', path: '/rewards', icon: 'done' }]]) } : {}),
+        ? [[{ text: 'Open UNIVA Shop', path: '/shop', icon: 'bag', style: 'success' }], [{ text: 'Admin Orders', path: '/owner', icon: 'receipt', style: 'primary' }, { text: 'Dashboard', path: '/owner/dashboard', icon: 'lock' }]]
+        : [[{ text: 'Open UNIVA Shop', path: '/shop', icon: 'bag', style: 'success' }], [{ text: 'My Orders', path: '/account/orders', icon: 'receipt', style: 'primary' }, { text: 'Rewards', path: '/rewards', icon: 'done' }]]) } : {}),
     };
   }
   if (o.tg_chat !== null && o.tg_chat !== chat.id) return { chat: chat.id, text: `${TG_EMOJI.lock} <b>Order Unavailable</b>\n<blockquote>${escTg(t(o.lang, 'tgTaken'))}</blockquote>` };
