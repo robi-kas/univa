@@ -221,7 +221,10 @@ async function sendReset(input: string, lang: Lang) {
   if (tg && who.tg_chat !== null) {
     await run("UPDATE users SET reset_hash = ?, reset_until = ? WHERE id = ?", sha(token), Date.now() + 30 * MIN, who.id);
     const cleanReset = say(lang, 'resetText').replace(/^🔐\s*/, '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-    await sendTgHtml(tg.token, who.tg_chat, `${TG_EMOJI.reset} ${cleanReset}\n\n${TG_EMOJI.link} ${config.origin}${href(lang, `/reset/${token}`)}`, { link_preview_options: { is_disabled: true } });
+    const resetUrl = `${config.origin}${href(lang, `/reset/${token}`)}`.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
+    const head = lang === 'am' ? 'የይለፍ ቃል ቀይር' : 'Reset Your Password';
+    const cta = lang === 'am' ? 'ሊንኩን ይክፈቱ' : 'Open Reset Link';
+    await sendTgHtml(tg.token, who.tg_chat, `${TG_EMOJI.reset} <b>${head}</b>\n<blockquote>${cleanReset}</blockquote>\n\n<blockquote>${TG_EMOJI.link} <a href="${resetUrl}"><b>${cta}</b></a>\n<code>${resetUrl}</code></blockquote>`, { link_preview_options: { is_disabled: true } });
     return;
   }
   if (who.email) await sendEmailReset(who.email, who.id, lang);

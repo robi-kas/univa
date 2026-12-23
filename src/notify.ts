@@ -43,42 +43,100 @@ export async function telegram<T>(token: string, method: string, body: object = 
   throw new TelegramError(`Telegram said ${r.status}: ${String(j.description ?? '').slice(0, 120)}`, j.parameters?.retry_after ?? (r.status === 409 ? 10 : r.status < 500 ? 600 : 30), r.status);
 }
 
-const escTg = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const escTg = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+/** Owner's Telegram Premium custom emoji IDs (shared by message <tg-emoji> tags and button icon_custom_emoji_id). */
+export const TG_EMOJI_ID = {
+  bag: '5377660214096974712',
+  pickup: '5278702045883292456',
+  ok: '5398001711786762757',
+  warn: '5447644880824181073',
+  pending: '5039665997506675838',
+  wait: '5386367538735104399',
+  done: '5039529134078821602',
+  cancel: '5210952531676504517',
+  info: '5334544901428229844',
+  money: '5224257782013769471',
+  moneyAdmin: '5039789890133296083',
+  delivery: '5316848390628187649',
+  truck: '5370610519201830185',
+  receipt: '5444856076954520455',
+  pin: '5391032818111363540',
+  clock: '5388689007213293945',
+  cal: '5413879192267805083',
+  phone: '5436206493856707442',
+  link: '5271604874419647061',
+  wave: '5343984088493599366',
+  lock: '5389073544225234387',
+  reset: '5296369303661067030',
+} as const;
 const ce = (id: string, fallback: string) => `<tg-emoji emoji-id="${id}">${fallback}</tg-emoji>`;
 /** Owner's Telegram Premium custom emoji map (with exact registered fallback emojis). */
 export const TG_EMOJI = {
-  bag: ce('5377660214096974712', '🛍'),
-  pickup: ce('5278702045883292456', '🛍'),
-  ok: ce('5398001711786762757', '✅'),
-  warn: ce('5447644880824181073', '⚠️'),
-  pending: ce('5039665997506675838', '⚠️'),
-  wait: ce('5386367538735104399', '⌛'),
-  done: ce('5039529134078821602', '🎉'),
-  cancel: ce('5210952531676504517', '❌'),
-  info: ce('5334544901428229844', 'ℹ️'),
-  money: ce('5224257782013769471', '💰'),
-  moneyAdmin: ce('5039789890133296083', '💰'),
-  delivery: ce('5316848390628187649', '🚴‍♂️'),
-  truck: ce('5370610519201830185', '🚚'),
-  receipt: ce('5444856076954520455', '🧾'),
-  pin: ce('5391032818111363540', '📍'),
-  clock: ce('5388689007213293945', '🕒'),
-  cal: ce('5413879192267805083', '🗓'),
-  phone: ce('5436206493856707442', '📞'),
-  link: ce('5271604874419647061', '🔗'),
-  wave: ce('5343984088493599366', '👋'),
-  lock: ce('5389073544225234387', '🔒'),
-  reset: ce('5296369303661067030', '🔒'),
+  bag: ce(TG_EMOJI_ID.bag, '🛍'),
+  pickup: ce(TG_EMOJI_ID.pickup, '🛍'),
+  ok: ce(TG_EMOJI_ID.ok, '✅'),
+  warn: ce(TG_EMOJI_ID.warn, '⚠️'),
+  pending: ce(TG_EMOJI_ID.pending, '⚠️'),
+  wait: ce(TG_EMOJI_ID.wait, '⌛'),
+  done: ce(TG_EMOJI_ID.done, '🎉'),
+  cancel: ce(TG_EMOJI_ID.cancel, '❌'),
+  info: ce(TG_EMOJI_ID.info, 'ℹ️'),
+  money: ce(TG_EMOJI_ID.money, '💰'),
+  moneyAdmin: ce(TG_EMOJI_ID.moneyAdmin, '💰'),
+  delivery: ce(TG_EMOJI_ID.delivery, '🚴‍♂️'),
+  truck: ce(TG_EMOJI_ID.truck, '🚚'),
+  receipt: ce(TG_EMOJI_ID.receipt, '🧾'),
+  pin: ce(TG_EMOJI_ID.pin, '📍'),
+  clock: ce(TG_EMOJI_ID.clock, '🕒'),
+  cal: ce(TG_EMOJI_ID.cal, '🗓'),
+  phone: ce(TG_EMOJI_ID.phone, '📞'),
+  link: ce(TG_EMOJI_ID.link, '🔗'),
+  wave: ce(TG_EMOJI_ID.wave, '👋'),
+  lock: ce(TG_EMOJI_ID.lock, '🔒'),
+  reset: ce(TG_EMOJI_ID.reset, '🔒'),
 } as const;
-const stripTgHtml = (s: string) => s.replace(/<[^>]+>/g, '').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
-/** Sends an HTML Telegram message (supports custom emojis), falling back safely to plain text if Telegram rejects markup. */
+const stripTgHtml = (s: string) => s.replace(/<[^>]+>/g, '').replaceAll('&quot;', '"').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+const stripBtnExtras = (extra: Record<string, unknown>): Record<string, unknown> => {
+  const rm = extra.reply_markup as Record<string, unknown> | undefined;
+  if (!rm) return extra;
+  const cleanBtn = (b: Record<string, unknown>) => {
+    const { icon_custom_emoji_id: _i, style: _s, ...rest } = b;
+    return rest;
+  };
+  const next: Record<string, unknown> = { ...rm };
+  if (Array.isArray(rm.inline_keyboard)) next.inline_keyboard = rm.inline_keyboard.map((row) => (Array.isArray(row) ? row.map((b) => cleanBtn(b as Record<string, unknown>)) : row));
+  if (Array.isArray(rm.keyboard)) next.keyboard = rm.keyboard.map((row) => (Array.isArray(row) ? row.map((b) => cleanBtn(b as Record<string, unknown>)) : row));
+  return { ...extra, reply_markup: next };
+};
+const tgLinkCard = (rawUrl: string, label: string) => {
+  const u = escTg(rawUrl);
+  return `<blockquote>${TG_EMOJI.link} <a href="${u}"><b>${escTg(label)}</b></a>\n<code>${u}</code></blockquote>`;
+};
+/** Sends an HTML Telegram message (supports custom emojis, quotes, and styled buttons), falling back safely if Telegram rejects markup or button extras. */
 export async function sendTgHtml(token: string, chatId: number, htmlText: string, extra: object = {}): Promise<void> {
+  const ex = extra as Record<string, unknown>;
   try {
-    await telegram(token, 'sendMessage', { chat_id: chatId, text: htmlText, parse_mode: 'HTML', ...extra });
+    await telegram(token, 'sendMessage', { chat_id: chatId, text: htmlText, parse_mode: 'HTML', ...ex });
   } catch (e) {
-    if (e instanceof TelegramError && e.status === 400 && /parse|entit|emoji|markup|tag/i.test(e.message)) {
-      await telegram(token, 'sendMessage', { chat_id: chatId, text: stripTgHtml(htmlText), ...extra });
-      return;
+    if (e instanceof TelegramError && e.status === 400) {
+      const noBtn = stripBtnExtras(ex);
+      const changedBtn = JSON.stringify(noBtn) !== JSON.stringify(ex);
+      if (changedBtn && /icon|button|style|reply_markup|keyboard|emoji/i.test(e.message)) {
+        try {
+          await telegram(token, 'sendMessage', { chat_id: chatId, text: htmlText, parse_mode: 'HTML', ...noBtn });
+          return;
+        } catch (e2) {
+          if (e2 instanceof TelegramError && e2.status === 400 && /parse|entit|emoji|markup|tag/i.test(e2.message)) {
+            await telegram(token, 'sendMessage', { chat_id: chatId, text: stripTgHtml(htmlText), ...noBtn });
+            return;
+          }
+          throw e2;
+        }
+      }
+      if (/parse|entit|emoji|markup|tag/i.test(e.message)) {
+        await telegram(token, 'sendMessage', { chat_id: chatId, text: stripTgHtml(htmlText), ...noBtn });
+        return;
+      }
     }
     throw e;
   }
@@ -86,32 +144,43 @@ export async function sendTgHtml(token: string, chatId: number, htmlText: string
 
 /** No name, phone, address or note: those stay on our own site. Dynamic text is HTML-escaped. */
 function text(orders: Order[], lines: Map<number, Line[]>): string {
-  const link = escTg(`${config.origin}/owner`);
+  const linkCard = tgLinkCard(`${config.origin}/owner`, 'Open Admin Console');
   const bad = orders.filter((o) => o.status === 'new').length;
+  const paid = orders.length - bad;
   if (orders.length > 3) {
-    return `${TG_EMOJI.bag} ${orders.length - bad} paid orders, ${TG_EMOJI.warn} ${bad} pending payments to check.\n${TG_EMOJI.bag} ${orders.length - bad} የተከፈሉ ትዕዛዞች፣ ${TG_EMOJI.pending} ${bad} የሚታዩ ክፍያዎች።\n\n${TG_EMOJI.link} ${link}`;
+    return `${TG_EMOJI.bag} <b>UNIVA · Order Summary</b>\n<blockquote>${TG_EMOJI.ok} <b>${paid} paid</b> orders ready\n${TG_EMOJI.warn} <b>${bad} pending</b> payments to check\n${TG_EMOJI.ok} <b>${paid} የተከፈሉ</b> · ${TG_EMOJI.pending} <b>${bad} የሚታዩ</b> ክፍያዎች</blockquote>\n\n${linkCard}`;
   }
   return orders.map((o) => {
-    const bank = escTg(providerInfo(o.provider).name);
+    const bankName = providerInfo(o.provider).name;
+    const bank = escTg(bankName);
     const head = o.status === 'new'
-      ? `${TG_EMOJI.pending} PENDING payment, order ${o.id} / ያልተረጋገጠ ክፍያ${o.check_why ? `\n${TG_EMOJI.info} ${escTg(t('en', `why_${o.check_why}`, { bank: providerInfo(o.provider).name }))}\n${TG_EMOJI.info} ${escTg(t('am', `why_${o.check_why}`, { bank: providerInfo(o.provider).name }))}` : ''}`
-      : `${TG_EMOJI.ok} PAID, order ${o.id}: ${bank} confirmed it / ተከፍሏል`;
-    const items = lines.get(o.id)!.map((l) => `• ${l.qty} × ${escTg(l.title)}, ${escTg(l.size)}`).join('\n');
-    const ship = o.method === 'delivery' ? `${TG_EMOJI.delivery} Delivery` : `${TG_EMOJI.pickup} Pickup`;
-    return `${head}\n${items}\n${TG_EMOJI.moneyAdmin} ETB ${num(o.total)} · ${ship}\n${TG_EMOJI.receipt} ${bank}: ${escTg(o.txn ?? '')}`;
-  }).join('\n\n') + `\n\n${TG_EMOJI.link} ${link}`;
+      ? `${TG_EMOJI.pending} <b>PENDING · Order <code>#${o.id}</code></b> / ያልተረጋገጠ ክፍያ${o.check_why ? `\n<blockquote>${TG_EMOJI.info} ${escTg(t('en', `why_${o.check_why}`, { bank: bankName }))}\n${TG_EMOJI.info} ${escTg(t('am', `why_${o.check_why}`, { bank: bankName }))}</blockquote>` : ''}`
+      : `${TG_EMOJI.ok} <b>PAID · Order <code>#${o.id}</code></b> · ${bank} / ተከፍሏል`;
+    const items = lines.get(o.id)!.map((l) => `• <b>${l.qty}×</b> ${escTg(l.title)} <i>(${escTg(l.size)})</i>`).join('\n');
+    const ship = o.method === 'delivery' ? `${TG_EMOJI.delivery} <b>Delivery</b>` : `${TG_EMOJI.pickup} <b>Pickup</b>`;
+    const ref = o.txn ? `<code>${escTg(o.txn)}</code>` : '—';
+    const ticket = o.ticket_code ? `\n${TG_EMOJI.receipt} <b>Ticket:</b> <code>${escTg(o.ticket_code)}</code>` : '';
+    return `${head}\n<blockquote>${items}</blockquote>\n${TG_EMOJI.moneyAdmin} <b>Total: ETB ${num(o.total)}</b>  ·  ${ship}\n${TG_EMOJI.receipt} <b>${bank} Ref:</b> ${ref}${ticket}`;
+  }).join('\n\n') + `\n\n${linkCard}`;
 }
 
 let busy = false, pause = 0;
 export let lastError = '';
+type TgBtnStyle = 'primary' | 'success' | 'danger';
+type MiniBtn = { text: string; path: string; icon?: keyof typeof TG_EMOJI_ID; style?: TgBtnStyle };
 const webAppOrigin = () => (config.origin.startsWith('https://') ? config.origin : '');
-const webAppBtn = (text: string, path: string) => {
+const webAppBtn = (b: MiniBtn) => {
   const base = webAppOrigin();
-  const url = `${base || config.origin}${path}`;
-  return base ? { text, web_app: { url } } : { text, url };
+  const url = `${base || config.origin}${b.path}`;
+  return {
+    text: b.text,
+    ...(base ? { web_app: { url } } : { url }),
+    ...(b.icon ? { icon_custom_emoji_id: TG_EMOJI_ID[b.icon] } : {}),
+    ...(b.style ? { style: b.style } : {}),
+  };
 };
-const miniAppKeyboard = (rows: { text: string; path: string }[][]) =>
-  rows.length ? { inline_keyboard: rows.map((row) => row.map((b) => webAppBtn(b.text, b.path))) } : undefined;
+const miniAppKeyboard = (rows: MiniBtn[][]) =>
+  rows.length ? { inline_keyboard: rows.map((row) => row.map((b) => webAppBtn(b))) } : undefined;
 
 /** Configures Telegram's bot menu button & slash commands (Mini App launch inside Telegram). */
 export async function syncMiniAppMenu(l: Link): Promise<void> {
@@ -145,7 +214,7 @@ export async function notify(): Promise<void> {
     if (!orders.length) return;
     await sendTgHtml(l.token, l.chat, text(orders, await linesOfAll(orders.map((o) => o.id))), {
       link_preview_options: { is_disabled: true },
-      ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: '📦 Open Admin Orders', path: '/owner' }, { text: '🛍 Open Shop', path: '/shop' }]]) } : {}),
+      ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: 'Open Admin Orders', path: '/owner', icon: 'receipt', style: 'primary' }, { text: 'Open Shop', path: '/shop', icon: 'bag', style: 'success' }]]) } : {}),
     });
     for (const o of orders) await run('UPDATE orders SET notified = 1 WHERE id = ? AND status = ? AND check_why = ?', o.id, o.status, o.check_why); // newer news is sent next
     lastError = '';
@@ -214,27 +283,32 @@ export function orderTextTg(o: Order, lines: Line[], s: Settings): string {
   const cleanTime = o.deliver_time && !/^(n\/?a|none|-+)$/i.test(o.deliver_time.trim()) ? o.deliver_time.trim() : '';
   const when = o.deliver_on ? [dayText(l, o.deliver_on), cleanTime].filter(Boolean).join(', ') : '';
   const handLines = o.status !== 'confirmed' ? [] : o.method === 'delivery'
-    ? [`${TG_EMOJI.pin} ${escTg(t(l, 'toAddress'))}: ${escTg(o.address)}`, when ? `${TG_EMOJI.cal} ${escTg(t(l, 'toDay'))}: ${escTg(when)}` : `${TG_EMOJI.cal} ${escTg(t(l, 'toDayLater'))}`]
-    : [...(where ? [`${TG_EMOJI.pin} ${escTg(t(l, 'pickAt'))}: ${escTg(where)}`] : []), ...(hours ? [`${TG_EMOJI.clock} ${escTg(t(l, 'pickHours'))}: ${escTg(hours)}`] : []), ...(when ? [`${TG_EMOJI.cal} ${escTg(t(l, 'pickDay'))}: ${escTg(when)}`] : [])];
-  return [
-    `${TG_EMOJI.bag} ${escTg(l === 'am' ? config.nameAm : config.name)}: ${escTg(t(l, 'orderNo', { n: o.id }))}`,
-    `${statusCustomEmoji(o)} ${escTg(t(l, stateKey(o)))}`,
-    '',
-    ...lines.map((x) => `• ${x.qty} × ${escTg(x.title)}, ${escTg(sizeName(l, x.size))}: ${escTg(money(l, x.price * x.qty))}`),
-    `${TG_EMOJI.money} ${escTg(t(l, 'total'))}: ${escTg(money(l, o.total))}`,
-    '',
-    `${o.method === 'delivery' ? TG_EMOJI.delivery : TG_EMOJI.pickup} ${escTg(t(l, `m_${o.method}`))}`,
+    ? [`${TG_EMOJI.pin} <b>${escTg(t(l, 'toAddress'))}:</b> ${escTg(o.address)}`, when ? `${TG_EMOJI.cal} <b>${escTg(t(l, 'toDay'))}:</b> ${escTg(when)}` : `${TG_EMOJI.cal} ${escTg(t(l, 'toDayLater'))}`]
+    : [...(where ? [`${TG_EMOJI.pin} <b>${escTg(t(l, 'pickAt'))}:</b> ${escTg(where)}`] : []), ...(hours ? [`${TG_EMOJI.clock} <b>${escTg(t(l, 'pickHours'))}:</b> ${escTg(hours)}`] : []), ...(when ? [`${TG_EMOJI.cal} <b>${escTg(t(l, 'pickDay'))}:</b> ${escTg(when)}`] : [])];
+  const itemRows = lines.map((x) => `• <b>${x.qty}×</b> ${escTg(x.title)} <i>(${escTg(sizeName(l, x.size))})</i> — <b>${escTg(money(l, x.price * x.qty))}</b>`);
+  const shipBlock = [
+    `${o.method === 'delivery' ? TG_EMOJI.delivery : TG_EMOJI.pickup} <b>${escTg(t(l, `m_${o.method}`))}</b>`,
     ...handLines,
-    ...(s.phone ? [`${TG_EMOJI.phone} ${escTg(localPhone(s.phone))}`] : []),
+    ...(s.phone ? [`${TG_EMOJI.phone} <code>${escTg(localPhone(s.phone))}</code>`] : []),
+  ].join('\n');
+  const orderUrl = config.origin + href(l, `/order/${o.pid}`);
+  return [
+    `${TG_EMOJI.bag} <b>${escTg(l === 'am' ? config.nameAm : config.name)} · <code>#${o.id}</code></b>`,
+    `${statusCustomEmoji(o)} <b>${escTg(t(l, stateKey(o)))}</b>`,
+    ...(o.ticket_code ? [`${TG_EMOJI.receipt} <b>${l === 'am' ? 'ቲኬት' : 'Ticket'}:</b> <code>${escTg(o.ticket_code)}</code>`] : []),
     '',
-    `${TG_EMOJI.link} ${escTg(config.origin + href(l, `/order/${o.pid}`))}`,
+    `<blockquote>${itemRows.join('\n')}\n${TG_EMOJI.money} <b>${escTg(t(l, 'total'))}: ${escTg(money(l, o.total))}</b></blockquote>`,
+    '',
+    `<blockquote>${shipBlock}</blockquote>`,
+    '',
+    tgLinkCard(orderUrl, l === 'am' ? 'ትዕዛዝና ቲኬት ይዩ' : 'Open Order & Ticket'),
   ].join('\n');
 }
 async function send(way: Way, o: Order, tg: Link | null, wa: WaLink | null, mail: MailLink | null) {
   const lines = await linesOf(o.id), s = await settings();
   if (way === 'telegram') await sendTgHtml(tg!.token, o.tg_chat!, orderTextTg(o, lines, s), {
     link_preview_options: { is_disabled: true },
-    ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: o.lang === 'am' ? '🧾 ትዕዛዝና ቲኬት ይዩ' : '🧾 View Order & Ticket', path: href(o.lang, `/order/${o.pid}`) }], [{ text: o.lang === 'am' ? '🛍 ሱቅ ክፈት' : '🛍 Open Shop', path: href(o.lang, '/shop') }]]) } : {}),
+    ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: o.lang === 'am' ? 'ትዕዛዝና ቲኬት ይዩ' : 'View Order & Ticket', path: href(o.lang, `/order/${o.pid}`), icon: 'receipt', style: 'primary' }], [{ text: o.lang === 'am' ? 'ሱቅ ክፈት' : 'Open Shop', path: href(o.lang, '/shop'), icon: 'bag', style: 'success' }]]) } : {}),
   });
   else if (way === 'whatsapp') await sendWa(wa!, o.reach, [String(o.id), t(o.lang, stateKey(o)), lines.map((x) => `${x.qty} × ${x.title}, ${sizeName(o.lang, x.size)}`).join('; '), money(o.lang, o.total), handover(o, s).join('. '), config.origin + href(o.lang, `/order/${o.pid}`)]);
   // Anybody can type an address, so one address gets only so many emails from us a day.
@@ -298,9 +372,9 @@ export async function onMessage(x: Update): Promise<{ chat: number; text: string
     const hit = await one<{ id: number }>('UPDATE users SET phone_verified_at = ? WHERE tg_chat = ? AND phone = ? RETURNING id', Date.now(), chat.id, cleanPhone);
     if (hit) {
       await qualifyReferral(hit.id).catch(() => {});
-      return { chat: chat.id, text: `${TG_EMOJI.ok} Your phone number is verified!\n${TG_EMOJI.ok} ስልክ ቁጥርዎ ተረጋግጧል!`, reply_markup: { remove_keyboard: true } };
+      return { chat: chat.id, text: `${TG_EMOJI.ok} <b>Phone Verified!</b>\n<blockquote>Your phone number is verified — rewards &amp; invites are now unlocked.\nስልክ ቁጥርዎ ተረጋግጧል!</blockquote>`, reply_markup: { remove_keyboard: true } };
     }
-    return { chat: chat.id, text: `${TG_EMOJI.warn} That Telegram phone number does not match your account phone.`, reply_markup: { remove_keyboard: true } };
+    return { chat: chat.id, text: `${TG_EMOJI.warn} <b>Phone Number Mismatch</b>\n<blockquote>That Telegram phone number does not match your UNIVA account phone. Please check your profile or try again.</blockquote>`, reply_markup: { remove_keyboard: true } };
   }
   const key = x.message?.text?.match(/^\/start ([2-9a-zA-Z]{22})$/)?.[1], who = key ? await one<{ id: number; phone_verified_at: number }>('UPDATE users SET tg_chat = ?, tg_key = NULL WHERE tg_key = ? RETURNING id, phone_verified_at', chat.id, key) : undefined;
   if (who) {
@@ -308,11 +382,11 @@ export async function onMessage(x: Update): Promise<{ chat: number; text: string
     const askPhone = !who.phone_verified_at;
     return {
       chat: chat.id,
-      text: `${TG_EMOJI.ok} ${escTg(t('en', 'tgJoined'))}\n${TG_EMOJI.ok} ${escTg(t('am', 'tgJoined'))}${askPhone ? '\n\n📱 Tap below to verify your phone number for free (unlocks rewards & invites):' : ''}${n.changes ? '' : `\n\n${TG_EMOJI.bag} ${escTg(`${config.origin}/shop`)}`}`,
+      text: `${TG_EMOJI.ok} <b>Account Connected</b>\n<blockquote>${escTg(t('en', 'tgJoined'))}\n${escTg(t('am', 'tgJoined'))}</blockquote>${askPhone ? `\n\n${TG_EMOJI.phone} <b>Verify your phone for free</b> to unlock rewards &amp; invites — tap the button below.` : ''}${n.changes ? '' : `\n\n${tgLinkCard(`${config.origin}/shop`, 'Open UNIVA Shop')}`}`,
       ...(askPhone
-        ? { reply_markup: { keyboard: [[{ text: '📱 Share phone number', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true } }
+        ? { reply_markup: { keyboard: [[{ text: 'Share phone number', request_contact: true, icon_custom_emoji_id: TG_EMOJI_ID.phone, style: 'primary' }]], resize_keyboard: true, one_time_keyboard: true } }
         : webAppOrigin()
-          ? { reply_markup: miniAppKeyboard([[{ text: '🛍 Open Shop', path: '/shop' }, { text: '📦 My Orders', path: '/account/orders' }], [{ text: '🎁 Rewards', path: '/rewards' }]]) }
+          ? { reply_markup: miniAppKeyboard([[{ text: 'Open Shop', path: '/shop', icon: 'bag', style: 'success' }, { text: 'My Orders', path: '/account/orders', icon: 'receipt', style: 'primary' }], [{ text: 'Rewards', path: '/rewards', icon: 'done' }]]) }
           : {}),
     };
   }
@@ -322,25 +396,25 @@ export async function onMessage(x: Update): Promise<{ chat: number; text: string
   if (cmd === '/shop') {
     return {
       chat: chat.id,
-      text: `${TG_EMOJI.bag} Browse UNIVA right inside Telegram!\n${TG_EMOJI.bag} ዩኒቫን በቴሌግራም ውስጥ ይሸምቱ!`,
-      ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: '🛍 Open UNIVA Shop', path: '/shop' }], [{ text: '🧺 My Bag', path: '/bag' }, { text: '🎁 Rewards', path: '/rewards' }]]) } : {}),
+      text: `${TG_EMOJI.bag} <b>UNIVA Shop</b>\n<blockquote>Browse the latest drops right inside Telegram!\nዩኒቫን በቴሌግራም ውስጥ ይሸምቱ!</blockquote>\n\n${tgLinkCard(`${config.origin}/shop`, 'Open UNIVA Shop')}`,
+      ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: 'Open UNIVA Shop', path: '/shop', icon: 'bag', style: 'success' }], [{ text: 'My Bag', path: '/bag', icon: 'pickup' }, { text: 'Rewards', path: '/rewards', icon: 'done' }]]) } : {}),
     };
   }
   if (cmd === '/orders') {
     return {
       chat: chat.id,
-      text: `${TG_EMOJI.receipt} Track your orders & tickets inside Telegram:\n${TG_EMOJI.receipt} ትዕዛዞችዎንና ቲኬትዎን ይከታተሉ፦`,
-      ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: '📦 My Orders', path: '/account/orders' }, { text: '🎟 Ticket Lookup', path: '/ticket' }]]) } : {}),
+      text: `${TG_EMOJI.receipt} <b>Your Orders &amp; Tickets</b>\n<blockquote>Track every order and view your delivery ticket inside Telegram.\nትዕዛዞችዎንና ቲኬትዎን ይከታተሉ።</blockquote>\n\n${tgLinkCard(`${config.origin}/account/orders`, 'Open My Orders')}`,
+      ...(webAppOrigin() ? { reply_markup: miniAppKeyboard([[{ text: 'My Orders', path: '/account/orders', icon: 'receipt', style: 'primary' }, { text: 'Ticket Lookup', path: '/ticket', icon: 'info' }]]) } : {}),
     };
   }
   if (cmd === '/admin') {
     return {
       chat: chat.id,
       text: isAdminChat
-        ? `${TG_EMOJI.lock} Open your UNIVA Admin Console:\n${TG_EMOJI.lock} የዩኒቫ አድሚን ፓነልን ይክፈቱ፦`
-        : `${TG_EMOJI.bag} Browse UNIVA Shop:`,
+        ? `${TG_EMOJI.lock} <b>UNIVA Admin Console</b>\n<blockquote>Manage orders, payments, and store analytics.\nየዩኒቫ አድሚን ፓነልን ይክፈቱ።</blockquote>\n\n${tgLinkCard(`${config.origin}/owner`, 'Open Admin Console')}`
+        : `${TG_EMOJI.bag} <b>UNIVA Shop</b>\n<blockquote>Browse the latest drops right inside Telegram!</blockquote>\n\n${tgLinkCard(`${config.origin}/shop`, 'Open UNIVA Shop')}`,
       ...(webAppOrigin()
-        ? { reply_markup: miniAppKeyboard(isAdminChat ? [[{ text: '📦 Admin Orders', path: '/owner' }, { text: '📊 Dashboard', path: '/owner/dashboard' }], [{ text: '🛍 Open Shop', path: '/shop' }]] : [[{ text: '🛍 Open Shop', path: '/shop' }]]) }
+        ? { reply_markup: miniAppKeyboard(isAdminChat ? [[{ text: 'Admin Orders', path: '/owner', icon: 'receipt', style: 'primary' }, { text: 'Dashboard', path: '/owner/dashboard', icon: 'lock' }], [{ text: 'Open Shop', path: '/shop', icon: 'bag', style: 'success' }]] : [[{ text: 'Open Shop', path: '/shop', icon: 'bag', style: 'success' }]]) }
         : {}),
     };
   }
@@ -348,13 +422,13 @@ export async function onMessage(x: Update): Promise<{ chat: number; text: string
   if (!o) {
     return {
       chat: chat.id,
-      text: `${TG_EMOJI.wave} ${escTg(t('en', 'tgHello'))}\n\n${TG_EMOJI.wave} ${escTg(t('am', 'tgHello'))}`,
+      text: `${TG_EMOJI.wave} <b>Welcome to UNIVA · ዩኒቫ</b>\n<blockquote>${escTg(t('en', 'tgHello'))}\n\n${escTg(t('am', 'tgHello'))}</blockquote>`,
       ...(webAppOrigin() ? { reply_markup: miniAppKeyboard(isAdminChat
-        ? [[{ text: '🛍 Open UNIVA Shop', path: '/shop' }], [{ text: '📦 Admin Orders', path: '/owner' }, { text: '📊 Dashboard', path: '/owner/dashboard' }]]
-        : [[{ text: '🛍 Open UNIVA Shop', path: '/shop' }], [{ text: '📦 My Orders', path: '/account/orders' }, { text: '🎁 Rewards', path: '/rewards' }]]) } : {}),
+        ? [[{ text: 'Open UNIVA Shop', path: '/shop', icon: 'bag', style: 'success' }], [{ text: 'Admin Orders', path: '/owner', icon: 'receipt', style: 'primary' }, { text: 'Dashboard', path: '/owner/dashboard', icon: 'lock' }]]
+        : [[{ text: 'Open UNIVA Shop', path: '/shop', icon: 'bag', style: 'success' }], [{ text: 'My Orders', path: '/account/orders', icon: 'receipt', style: 'primary' }, { text: 'Rewards', path: '/rewards', icon: 'done' }]]) } : {}),
     };
   }
-  if (o.tg_chat !== null && o.tg_chat !== chat.id) return { chat: chat.id, text: `${TG_EMOJI.lock} ${escTg(t(o.lang, 'tgTaken'))}` };
+  if (o.tg_chat !== null && o.tg_chat !== chat.id) return { chat: chat.id, text: `${TG_EMOJI.lock} <b>Order Unavailable</b>\n<blockquote>${escTg(t(o.lang, 'tgTaken'))}</blockquote>` };
   await run('UPDATE orders SET tg_chat = ?, tg_due = 1 WHERE id = ?', chat.id, o.id);
   return null;
 }
@@ -369,7 +443,10 @@ async function listen() {
       for (const x of Array.isArray(got) ? got : []) {
         offset = x.update_id + 1;
         const reply = await onMessage(x);
-        if (reply) await sendTgHtml(token, reply.chat, reply.text, reply.reply_markup ? { reply_markup: reply.reply_markup } : {}).catch(() => {});
+        if (reply) await sendTgHtml(token, reply.chat, reply.text, {
+          link_preview_options: { is_disabled: true },
+          ...(reply.reply_markup ? { reply_markup: reply.reply_markup } : {}),
+        }).catch(() => {});
       }
       if (got?.length) void tellCustomers(); else await sleep(Number(process.env.NOTIFY_EVERY ?? 1000));
     } catch (e) { await sleep((e instanceof TelegramError ? Math.min(e.wait, 60) : 30) * 1000); }
