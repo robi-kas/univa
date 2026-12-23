@@ -61,6 +61,46 @@ export async function supabaseVerifyOtp(email: string, token: string, type: 'ema
   return { ok: true, email: verifiedEmail };
 }
 
+/** Builds the Supabase Auth Google OAuth PKCE redirect URL. */
+export function supabaseGoogleUrl(redirectTo: string, codeChallenge: string): string {
+  const params = new URLSearchParams({
+    provider: 'google',
+    redirect_to: redirectTo,
+    code_challenge: codeChallenge,
+    code_challenge_method: 'S256',
+  });
+  return `${config.supabaseUrl}/auth/v1/authorize?${params.toString()}`;
+}
+
+/** Exchanges a Supabase OAuth PKCE authorization code for verified user identity server-side. */
+export async function supabaseExchangePkce(
+  authCode: string,
+  codeVerifier: string,
+): Promise<{ ok: boolean; email?: string; name?: string; emailVerified?: boolean }> {
+  if (!supabaseAuthReady() || !authCode || !codeVerifier) return { ok: false };
+  const res = await fetch(`${config.supabaseUrl}/auth/v1/token?grant_type=pkce`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ auth_code: authCode, code_verifier: codeVerifier }),
+    signal: AbortSignal.timeout(10_000),
+  }).catch(() => null);
+  if (!res?.ok) return { ok: false };
+  const data = (await res.json().catch(() => null)) as {
+    user?: {
+      email?: string;
+      email_confirmed_at?: string | null;
+      confirmed_at?: string | null;
+      user_metadata?: { full_name?: string; name?: string; email_verified?: boolean };
+    };
+  } | null;
+  const u = data?.user;
+  const email = u?.email?.trim().toLowerCase();
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { ok: false };
+  const emailVerified = !!(u?.email_confirmed_at || u?.confirmed_at || u?.user_metadata?.email_verified);
+  const rawName = (u?.user_metadata?.full_name || u?.user_metadata?.name || '').trim();
+  return { ok: true, email, name: rawName, emailVerified };
+}
+
 /** Verifies a Supabase Storage bucket exists (requires secret key). */
 export async function supabaseEnsureBucket(id: string, isPublic: boolean): Promise<{ ok: boolean; note: string }> {
   if (!supabaseAdminReady()) return { ok: false, note: 'SUPABASE_SECRET_KEY not set in .env' };

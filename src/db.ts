@@ -401,5 +401,14 @@ ALTER TABLE categories ADD COLUMN IF NOT EXISTS image TEXT NOT NULL DEFAULT '';
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS option_label_en TEXT NOT NULL DEFAULT 'Size';
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS option_label_am TEXT NOT NULL DEFAULT 'መጠን';
 ALTER TABLE items ADD COLUMN IF NOT EXISTS option_label TEXT NOT NULL DEFAULT '';
+-- Short-lived pending Google OAuth sign-ups waiting for a verified Ethiopian phone number
+CREATE TABLE IF NOT EXISTS oauth_pending (
+  token_hash TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  next_path TEXT NOT NULL DEFAULT '',
+  expires_at BIGINT NOT NULL
+);
+ALTER TABLE oauth_pending ENABLE ROW LEVEL SECURITY;
 `;
 await tx(async () => { await inTx.getStore()!.query(SCHEMA); });

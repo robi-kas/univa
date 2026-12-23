@@ -1,9 +1,9 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Hono } from 'hono';
-import { getCookie } from 'hono/cookie';
+import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { html } from 'hono/html';
 import { awardCoins, qualifyReferral, recordReferral, rewardConfig } from '../rewards.ts';
-import { supabaseAuthReady, supabaseSendEmailOtp, supabaseSendRecovery, supabaseVerifyOtp } from '../supabase.ts';
+import { supabaseAuthReady, supabaseExchangePkce, supabaseGoogleUrl, supabaseSendEmailOtp, supabaseSendRecovery, supabaseVerifyOtp } from '../supabase.ts';
 import { checkPassword, endSessions, hashPassword, me, needAccount, phoneNumber, randomId, sha, signIn, signOut, weakPassword } from '../auth.ts';
 import { mergeSaved, readSaved, writeSaved } from '../bag.ts';
 import { config } from '../config.ts';
@@ -27,6 +27,14 @@ const PW_MIN = 8;
 export const steps = (v: V, now: 1 | 2 | 3) => html`<ol class="steps" aria-label="${v.t('stepsName')}">${(['step1', 'step2', 'step3'] as const).map((k, n) => html`<li ${n + 1 === now ? 'aria-current=step' : ''} ${n + 1 < now ? 'class=past' : ''}><b>${n + 1 < now ? icon('check') : n + 1}</b>${v.t(k)}</li>`)}</ol>`;
 const withNext = (path: string, next: string) => (next ? `${path}?next=${encodeURIComponent(next)}` : path);
 const nextOf = (x: string | undefined) => localPath(x, '');
+const GOAUTH_COOKIE = config.secure ? '__Host-goauth' : 'goauth';
+const GPENDING_COOKIE = config.secure ? '__Host-gpending' : 'gpending';
+const isTgWebView = (c: C) => /Telegram/i.test(c.req.header('user-agent') ?? '');
+const googleLogo = html`<svg class="auth-google-ico" viewBox="0 0 24 24" width="19" height="19" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l3.66-2.84z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>`;
+const googleAuthBtn = (c: C, v: V, next: string) => (supabaseAuthReady() && !isTgWebView(c)
+  ? html`<a class="btn wide auth-google-btn" href="${withNext(v.u('/auth/google'), next)}">${googleLogo}<span>${v.t('continueGoogle')}</span></a>`
+  : '');
+const googleErrKey = (code: string | undefined) => (code === 'google_staff' ? 'googleErrStaff' : code === 'google_expired' ? 'googleErrExpired' : code === 'google' ? 'googleErr' : null);
 /** Customers are never sent on to the shop tools, and staff land there. */
 const landing = (v: V, who: Pick<User, 'role'>, next: string) => (who.role === 'staff' ? next || v.u('/owner') : next && !/^(\/am)?\/owner\b/i.test(next) ? next : v.u('/account'));
 
@@ -76,8 +84,9 @@ function authShell(v: V, opts: { eyebrow: string; title: string; subtitle: strin
 </section>`;
 }
 
-function signInPage(c: C, o: { next: string; id?: string; error?: boolean }) {
+function signInPage(c: C, o: { next: string; id?: string; error?: boolean; gErr?: string | null }) {
   const v = view(c), { t, u } = v;
+  const gBtn = googleAuthBtn(c, v, o.next);
   return page(c, {
     title: t('signIn'),
     path: '/sign-in',
@@ -85,7 +94,8 @@ function signInPage(c: C, o: { next: string; id?: string; error?: boolean }) {
       eyebrow: t('authWelcomeBack'),
       title: t('signIn'),
       subtitle: t('authSignInSub'),
-      body: html`${o.error ? html`<p class="alert auth-alert" role="alert">${t('errSignIn')}</p>` : ''}
+      body: html`${o.gErr ? html`<p class="alert auth-alert" role="alert">${t(o.gErr as Parameters<typeof t>[0])}</p>` : ''}${o.error ? html`<p class="alert auth-alert" role="alert">${t('errSignIn')}</p>` : ''}
+${gBtn ? html`${gBtn}<div class="auth-div"><span>${t('authOr')}</span></div>` : ''}
 <form method="post" action="${u('/sign-in')}" class="stack auth-form">
   <input type="hidden" name="next" value="${o.next}">
   ${field(v, { name: 'id', label: t('phone'), value: o.id, type: 'tel', required: true, attrs: 'autocomplete="username" maxlength="20" placeholder="09..."' })}
@@ -93,14 +103,14 @@ function signInPage(c: C, o: { next: string; id?: string; error?: boolean }) {
   <div class="auth-row-end"><a class="auth-forgot-link" href="${u('/forgot')}">${t('forgot')}</a></div>
   <button class="btn main wide auth-submit">${t('signIn')} ${icon('arrow')}</button>
 </form>
-<div class="auth-div"><span>${t('authOr')}</span></div>
-<p class="auth-switch">${t('noAccount')} <a href="${withNext(u('/sign-up'), o.next)}">${t('signUp')}</a></p>`,
+${gBtn ? '' : html`<div class="auth-div"><span>${t('authOr')}</span></div>`}
+<p class="auth-switch${gBtn ? ' auth-switch-gap' : ''}">${t('noAccount')} <a href="${withNext(u('/sign-up'), o.next)}">${t('signUp')}</a></p>`,
     }),
   }, o.error ? 401 : 200);
 }
 account.get('/sign-in', (c) => {
   const v = view(c), next = nextOf(c.req.query('next')), who = c.get('account');
-  return who ? c.redirect(landing(v, who, next), 302) : signInPage(c, { next });
+  return who ? c.redirect(landing(v, who, next), 302) : signInPage(c, { next, gErr: googleErrKey(c.req.query('err')) });
 });
 account.post('/sign-in', async (c) => {
   const v = view(c), f = await c.req.formData(), id = str(f, 'id', 40).trim(), next = nextOf(str(f, 'next', 300)), key = phoneNumber(id) ?? id;
@@ -118,6 +128,7 @@ account.post('/sign-out', async (c) => { await signOut(c); return c.redirect(vie
 
 function signUpPage(c: C, next: string, val: { name?: string; phone?: string } = {}, e: Record<string, string> = {}) {
   const v = view(c), { t, u } = v;
+  const gBtn = googleAuthBtn(c, v, next);
   return page(c, {
     title: t('signUp'),
     path: '/sign-up',
@@ -126,6 +137,7 @@ function signUpPage(c: C, next: string, val: { name?: string; phone?: string } =
       title: t('signUp'),
       subtitle: t('signUpNote'),
       body: html`${next ? steps(v, 1) : ''}
+${gBtn ? html`${gBtn}<div class="auth-div"><span>${t('authOr')}</span></div>` : ''}
 <form method="post" action="${u('/sign-up')}" class="stack auth-form">
   <input type="hidden" name="next" value="${next}">
   <div class="hp-field" aria-hidden="true"><label for="f-web">Website</label><input id="f-web" name="website" tabindex="-1" autocomplete="off"></div>
@@ -134,8 +146,8 @@ function signUpPage(c: C, next: string, val: { name?: string; phone?: string } =
   ${field(v, { name: 'password', label: t('password'), error: e.password, hint: t('passwordHint8'), type: 'password', required: true, attrs: `autocomplete="new-password" minlength="${PW_MIN}" maxlength="200"` })}
   <button class="btn main wide auth-submit">${t('signUp')} ${icon('arrow')}</button>
 </form>
-<div class="auth-div"><span>${t('authOr')}</span></div>
-<p class="auth-switch">${t('haveAccount')} <a href="${withNext(u('/sign-in'), next)}">${t('signIn')}</a></p>`,
+${gBtn ? '' : html`<div class="auth-div"><span>${t('authOr')}</span></div>`}
+<p class="auth-switch${gBtn ? ' auth-switch-gap' : ''}">${t('haveAccount')} <a href="${withNext(u('/sign-in'), next)}">${t('signIn')}</a></p>`,
     }),
   }, Object.keys(e).length ? 400 : 200);
 }
@@ -168,6 +180,151 @@ account.post('/sign-up', async (c) => {
     e.phone = 'errTaken';
   }
   return signUpPage(c, next, { name, phone: typed }, e);
+});
+
+/** Server-side Google OAuth 2.0 PKCE via Supabase Auth (keeps strict CSP, zero external JS). */
+account.get('/auth/google', (c) => {
+  const v = view(c);
+  if (!supabaseAuthReady()) return c.redirect(`${v.u('/sign-in')}?err=google`, 303);
+  limit(`goauth-ip:${clientIp(c)}`, 30, HOUR);
+  const next = nextOf(c.req.query('next'));
+  const verifier = randomBytes(32).toString('base64url');
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  const callbackUrl = `${config.origin}${v.u('/auth/google/callback')}`;
+  setCookie(c, GOAUTH_COOKIE, JSON.stringify({ v: verifier, n: next }), {
+    httpOnly: true,
+    secure: config.secure,
+    sameSite: 'Lax',
+    path: '/',
+    maxAge: 600,
+  });
+  return c.redirect(supabaseGoogleUrl(callbackUrl, challenge), 302);
+});
+
+account.get('/auth/google/callback', async (c) => {
+  const v = view(c);
+  c.header('Cache-Control', 'no-store');
+  c.header('Referrer-Policy', 'same-origin');
+  const rawCookie = getCookie(c, GOAUTH_COOKIE);
+  deleteCookie(c, GOAUTH_COOKIE, { path: '/', secure: config.secure });
+  const code = (c.req.query('code') ?? '').trim();
+  if (!rawCookie || !code || c.req.query('error')) return c.redirect(`${v.u('/sign-in')}?err=google`, 303);
+  let verifier = '', next = '';
+  try {
+    const parsed = JSON.parse(rawCookie) as { v?: string; n?: string };
+    verifier = typeof parsed.v === 'string' ? parsed.v : '';
+    next = nextOf(typeof parsed.n === 'string' ? parsed.n : '');
+  } catch { return c.redirect(`${v.u('/sign-in')}?err=google`, 303); }
+  if (!verifier) return c.redirect(`${v.u('/sign-in')}?err=google`, 303);
+  limit(`goauth-cb:${clientIp(c)}`, 30, HOUR);
+
+  const got = await supabaseExchangePkce(code, verifier);
+  if (!got.ok || !got.email || !got.emailVerified) return c.redirect(`${v.u('/sign-in')}?err=google`, 303);
+
+  const existing = await one<{ id: number; role: User['role']; status: string; email_verified_at: number }>(
+    'SELECT id, role, status, email_verified_at FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1',
+    got.email,
+  );
+  if (existing) {
+    // Never let OAuth bypass staff password security.
+    if (existing.role === 'staff') return c.redirect(`${v.u('/sign-in')}?err=google_staff`, 303);
+    if (existing.status !== 'active') return c.redirect(`${v.u('/sign-in')}?err=google`, 303);
+    if (!existing.email_verified_at) await run('UPDATE users SET email_verified_at = ? WHERE id = ?', Date.now(), existing.id);
+    await signIn(c, existing.id);
+    const guestSaved = readSaved(c);
+    if (guestSaved.length) { await mergeSaved(existing.id, guestSaved); writeSaved(c, []); }
+    return c.redirect(landing(v, existing, next), 303);
+  }
+
+  // Brand-new Google user: collect their Ethiopian phone number once before creating the row.
+  await run('DELETE FROM oauth_pending WHERE expires_at < ?', Date.now()).catch(() => {});
+  const pendingToken = randomBytes(32).toString('base64url');
+  const cleanName = oneLine(got.name ?? '').slice(0, 50);
+  await run(
+    'INSERT INTO oauth_pending (token_hash, email, name, next_path, expires_at) VALUES (?,?,?,?,?)',
+    sha(pendingToken), got.email, cleanName, next, Date.now() + 10 * MIN,
+  );
+  setCookie(c, GPENDING_COOKIE, pendingToken, {
+    httpOnly: true,
+    secure: config.secure,
+    sameSite: 'Lax',
+    path: '/',
+    maxAge: 600,
+  });
+  return c.redirect(v.u('/auth/google/phone'), 303);
+});
+
+type OAuthPending = { token_hash: string; email: string; name: string; next_path: string; expires_at: number };
+async function readGooglePending(c: C): Promise<OAuthPending | undefined> {
+  const tok = getCookie(c, GPENDING_COOKIE);
+  if (!tok) return undefined;
+  return one<OAuthPending>('SELECT * FROM oauth_pending WHERE token_hash = ? AND expires_at > ?', sha(tok), Date.now());
+}
+function googlePhonePage(c: C, pending: OAuthPending, val: { name?: string; phone?: string } = {}, e: Record<string, string> = {}) {
+  const v = view(c), { t, u } = v;
+  c.header('Cache-Control', 'no-store');
+  return page(c, {
+    title: t('googlePhoneHead'),
+    path: '/auth/google/phone',
+    body: authShell(v, {
+      eyebrow: t('authCreateHead'),
+      title: t('googlePhoneHead'),
+      subtitle: t('googlePhoneSub'),
+      body: html`<div class="auth-google-chip">${googleLogo}<div><b>${pending.email}</b><span>${t('googleVerifiedChip')}</span></div></div>
+<form method="post" action="${u('/auth/google/phone')}" class="stack auth-form">
+  ${field(v, { name: 'name', label: t('name'), value: val.name ?? pending.name, error: e.name, required: true, attrs: 'autocomplete="name" maxlength="50"' })}
+  ${field(v, { name: 'phone', label: t('phone'), value: val.phone, error: e.phone, hint: t('phoneHint'), type: 'tel', required: true, attrs: 'autocomplete="tel" maxlength="20" placeholder="09..." autofocus' })}
+  <button class="btn main wide auth-submit">${t('googleFinish')} ${icon('arrow')}</button>
+</form>
+<p class="auth-switch auth-switch-gap"><a href="${u('/sign-in')}">${t('authBackSignIn')}</a></p>`,
+    }),
+  }, Object.keys(e).length ? 400 : 200);
+}
+account.get('/auth/google/phone', async (c) => {
+  const v = view(c);
+  if (c.get('account')) return c.redirect(v.u('/account'), 302);
+  const pending = await readGooglePending(c);
+  if (!pending) return c.redirect(`${v.u('/sign-in')}?err=google_expired`, 303);
+  return googlePhonePage(c, pending);
+});
+account.post('/auth/google/phone', async (c) => {
+  const v = view(c), pending = await readGooglePending(c);
+  if (!pending) return c.redirect(`${v.u('/sign-in')}?err=google_expired`, 303);
+  limit(`goauth-fin:${clientIp(c)}`, 30, HOUR);
+  const f = await c.req.formData();
+  const name = oneLine(str(f, 'name', 80)), typed = str(f, 'phone', 30).trim(), phone = phoneNumber(typed);
+  const e: Record<string, string> = {};
+  if (name.length < 2 || name.length > 50) e.name = 'errName';
+  if (!phone) e.phone = 'errPhone';
+  if (!Object.keys(e).length) {
+    const emailTaken = await one<{ id: number }>('SELECT id FROM users WHERE LOWER(email) = LOWER(?) LIMIT 1', pending.email);
+    if (emailTaken) {
+      await run('DELETE FROM oauth_pending WHERE token_hash = ?', pending.token_hash);
+      deleteCookie(c, GPENDING_COOKIE, { path: '/', secure: config.secure });
+      return c.redirect(`${v.u('/sign-in')}?err=google`, 303);
+    }
+    const now = Date.now();
+    const refCode = randomId(6).toUpperCase();
+    const randPw = await hashPassword(randomBytes(32).toString('base64url'));
+    const made = await one<{ id: number }>(
+      "INSERT INTO users (role, name, phone, password, email, email_verified_at, ref_code, created_at) VALUES ('customer', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (phone) DO NOTHING RETURNING id",
+      name, phone, randPw, pending.email, now, refCode, now,
+    );
+    if (made) {
+      await run('DELETE FROM oauth_pending WHERE token_hash = ?', pending.token_hash);
+      deleteCookie(c, GPENDING_COOKIE, { path: '/', secure: config.secure });
+      await signIn(c, made.id);
+      const guestSaved = readSaved(c);
+      if (guestSaved.length) { await mergeSaved(made.id, guestSaved); writeSaved(c, []); }
+      const refCookie = getCookie(c, 'ref');
+      if (refCookie) await recordReferral(refCookie, made.id).catch(() => {});
+      const rcfg = await rewardConfig().catch(() => null);
+      if (rcfg && rcfg.signupCoins > 0) await awardCoins(made.id, rcfg.signupCoins, 'signup', 'welcome', 'Sign-up welcome bonus').catch(() => {});
+      return c.redirect(withNext(v.u('/welcome'), pending.next_path), 303);
+    }
+    e.phone = 'googleErrPhoneTaken';
+  }
+  return googlePhonePage(c, pending, { name, phone: typed }, e);
 });
 
 /** A lost password: sends a one-time link on Telegram (if connected) or a reset email/code via SMTP or Supabase Auth. */
