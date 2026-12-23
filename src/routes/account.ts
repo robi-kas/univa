@@ -12,7 +12,7 @@ import { all, one, run, tx } from '../db.ts';
 import { ago, dayText, href, money, t as say, type Lang } from '../i18n.ts';
 import { accountMark } from '../live.ts';
 import { emailAddress, readMail, sendMail } from '../mail.ts';
-import { readLink, stateKey, telegram } from '../notify.ts';
+import { TG_EMOJI, readLink, sendTgHtml, stateKey } from '../notify.ts';
 import { CONTACTS, markAllNotifsRead, markOrderRead, ordersOf } from '../orders.ts';
 import { BadPhoto, MAX_AVATAR_BYTES, dropAvatar, storeAvatar } from '../photos.ts';
 import { HOUR, MIN, clearLimit, clientIp, limit, localPath } from '../security.ts';
@@ -220,7 +220,8 @@ async function sendReset(input: string, lang: Lang) {
   if (!who) return;
   if (tg && who.tg_chat !== null) {
     await run("UPDATE users SET reset_hash = ?, reset_until = ? WHERE id = ?", sha(token), Date.now() + 30 * MIN, who.id);
-    await telegram(tg.token, 'sendMessage', { chat_id: who.tg_chat, text: `${say(lang, 'resetText')}\n\n${config.origin}${href(lang, `/reset/${token}`)}`, link_preview_options: { is_disabled: true } });
+    const cleanReset = say(lang, 'resetText').replace(/^🔐\s*/, '').replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    await sendTgHtml(tg.token, who.tg_chat, `${TG_EMOJI.reset} ${cleanReset}\n\n${TG_EMOJI.link} ${config.origin}${href(lang, `/reset/${token}`)}`, { link_preview_options: { is_disabled: true } });
     return;
   }
   if (who.email) await sendEmailReset(who.email, who.id, lang);

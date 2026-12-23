@@ -1,5 +1,6 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { config } from './config.ts';
+import { providerInfo } from './banks.ts';
 import { all, one, run } from './db.ts';
 import { dayText, href, money, num, sizeName, t, type Key } from './i18n.ts';
 import { linesOf, linesOfAll, orderBy, sweepHolds, type Line, type Order } from './orders.ts';
@@ -42,12 +43,63 @@ export async function telegram<T>(token: string, method: string, body: object = 
   throw new TelegramError(`Telegram said ${r.status}: ${String(j.description ?? '').slice(0, 120)}`, j.parameters?.retry_after ?? (r.status === 409 ? 10 : r.status < 500 ? 600 : 30), r.status);
 }
 
-/** No name, phone, address or note: those stay on our own site. Sent as plain text, so nothing in it is read as markup. */
+const escTg = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const ce = (id: string, fallback: string) => `<tg-emoji emoji-id="${id}">${fallback}</tg-emoji>`;
+/** Owner's Telegram Premium custom emoji map (with exact registered fallback emojis). */
+export const TG_EMOJI = {
+  bag: ce('5377660214096974712', '🛍'),
+  pickup: ce('5278702045883292456', '🛍'),
+  ok: ce('5398001711786762757', '✅'),
+  warn: ce('5447644880824181073', '⚠️'),
+  pending: ce('5039665997506675838', '⚠️'),
+  wait: ce('5386367538735104399', '⌛'),
+  done: ce('5039529134078821602', '🎉'),
+  cancel: ce('5210952531676504517', '❌'),
+  info: ce('5334544901428229844', 'ℹ️'),
+  money: ce('5224257782013769471', '💰'),
+  moneyAdmin: ce('5039789890133296083', '💰'),
+  delivery: ce('5316848390628187649', '🚴‍♂️'),
+  truck: ce('5370610519201830185', '🚚'),
+  receipt: ce('5444856076954520455', '🧾'),
+  pin: ce('5391032818111363540', '📍'),
+  clock: ce('5388689007213293945', '🕒'),
+  cal: ce('5413879192267805083', '🗓'),
+  phone: ce('5436206493856707442', '📞'),
+  link: ce('5271604874419647061', '🔗'),
+  wave: ce('5343984088493599366', '👋'),
+  lock: ce('5389073544225234387', '🔒'),
+  reset: ce('5296369303661067030', '🔒'),
+} as const;
+const stripTgHtml = (s: string) => s.replace(/<[^>]+>/g, '').replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&amp;', '&');
+/** Sends an HTML Telegram message (supports custom emojis), falling back safely to plain text if Telegram rejects markup. */
+export async function sendTgHtml(token: string, chatId: number, htmlText: string, extra: object = {}): Promise<void> {
+  try {
+    await telegram(token, 'sendMessage', { chat_id: chatId, text: htmlText, parse_mode: 'HTML', ...extra });
+  } catch (e) {
+    if (e instanceof TelegramError && e.status === 400 && /parse|entit|emoji|markup|tag/i.test(e.message)) {
+      await telegram(token, 'sendMessage', { chat_id: chatId, text: stripTgHtml(htmlText), ...extra });
+      return;
+    }
+    throw e;
+  }
+}
+
+/** No name, phone, address or note: those stay on our own site. Dynamic text is HTML-escaped. */
 function text(orders: Order[], lines: Map<number, Line[]>): string {
-  const link = `${config.origin}/owner`;
+  const link = escTg(`${config.origin}/owner`);
   const bad = orders.filter((o) => o.status === 'new').length;
-  if (orders.length > 3) return `🛍️ ${orders.length - bad} paid orders, ⚠️ ${bad} pending payments to check.\n🛍️ ${orders.length - bad} የተከፈሉ ትዕዛዞች፣ ⚠️ ${bad} የሚታዩ ክፍያዎች።\n\n🔗 ${link}`;
-  return orders.map((o) => `${o.status === 'new' ? `⚠️ PENDING payment, order ${o.id} / ያልተረጋገጠ ክፍያ${o.check_why ? `\nℹ️ ${t('en', `why_${o.check_why}`)}\nℹ️ ${t('am', `why_${o.check_why}`)}` : ''}` : `✅ PAID, order ${o.id}: telebirr confirmed it / ተከፍሏል`}\n${lines.get(o.id)!.map((l) => `• ${l.qty} × ${l.title}, ${l.size}`).join('\n')}\n💰 ETB ${num(o.total)} · ${o.method === 'delivery' ? '🚚 Delivery' : '🏬 Pickup'}\n🧾 telebirr: ${o.txn}`).join('\n\n') + `\n\n🔗 ${link}`;
+  if (orders.length > 3) {
+    return `${TG_EMOJI.bag} ${orders.length - bad} paid orders, ${TG_EMOJI.warn} ${bad} pending payments to check.\n${TG_EMOJI.bag} ${orders.length - bad} የተከፈሉ ትዕዛዞች፣ ${TG_EMOJI.pending} ${bad} የሚታዩ ክፍያዎች።\n\n${TG_EMOJI.link} ${link}`;
+  }
+  return orders.map((o) => {
+    const bank = escTg(providerInfo(o.provider).name);
+    const head = o.status === 'new'
+      ? `${TG_EMOJI.pending} PENDING payment, order ${o.id} / ያልተረጋገጠ ክፍያ${o.check_why ? `\n${TG_EMOJI.info} ${escTg(t('en', `why_${o.check_why}`, { bank: providerInfo(o.provider).name }))}\n${TG_EMOJI.info} ${escTg(t('am', `why_${o.check_why}`, { bank: providerInfo(o.provider).name }))}` : ''}`
+      : `${TG_EMOJI.ok} PAID, order ${o.id}: ${bank} confirmed it / ተከፍሏል`;
+    const items = lines.get(o.id)!.map((l) => `• ${l.qty} × ${escTg(l.title)}, ${escTg(l.size)}`).join('\n');
+    const ship = o.method === 'delivery' ? `${TG_EMOJI.delivery} Delivery` : `${TG_EMOJI.pickup} Pickup`;
+    return `${head}\n${items}\n${TG_EMOJI.moneyAdmin} ETB ${num(o.total)} · ${ship}\n${TG_EMOJI.receipt} ${bank}: ${escTg(o.txn ?? '')}`;
+  }).join('\n\n') + `\n\n${TG_EMOJI.link} ${link}`;
 }
 
 let busy = false, pause = 0;
@@ -60,7 +112,7 @@ export async function notify(): Promise<void> {
   try {
     const orders = await all<Order>("SELECT * FROM orders WHERE notified = 0 AND status IN ('new', 'confirmed') AND check_state <> 'waiting' AND proof_at > ? ORDER BY id LIMIT 50", Math.max(l.since, now - 24 * 3_600_000));
     if (!orders.length) return;
-    await telegram(l.token, 'sendMessage', { chat_id: l.chat, text: text(orders, await linesOfAll(orders.map((o) => o.id))), link_preview_options: { is_disabled: true } });
+    await sendTgHtml(l.token, l.chat, text(orders, await linesOfAll(orders.map((o) => o.id))), { link_preview_options: { is_disabled: true } });
     for (const o of orders) await run('UPDATE orders SET notified = 1 WHERE id = ? AND status = ? AND check_why = ?', o.id, o.status, o.check_why); // newer news is sent next
     lastError = '';
   } catch (e) {
@@ -120,9 +172,33 @@ function ways(o: Order, tg: Link | null, wa: WaLink | null, mail: MailLink | nul
   if (mail && o.email && o.updated_at > mail.since) w.push('email');
   return w;
 }
+const statusCustomEmoji = (o: Order) => (o.status === 'confirmed' ? TG_EMOJI.ok : o.status === 'done' ? TG_EMOJI.done : o.status === 'cancelled' ? TG_EMOJI.cancel : o.proof_at ? (o.check_state === 'pending' ? TG_EMOJI.pending : TG_EMOJI.wait) : o.refused ? TG_EMOJI.pending : TG_EMOJI.wait);
+export function orderTextTg(o: Order, lines: Line[], s: Settings): string {
+  const l = o.lang;
+  const where = l === 'am' ? s.addressAm || s.address : s.address;
+  const hours = l === 'am' ? s.hoursAm || s.hours : s.hours;
+  const cleanTime = o.deliver_time && !/^(n\/?a|none|-+)$/i.test(o.deliver_time.trim()) ? o.deliver_time.trim() : '';
+  const when = o.deliver_on ? [dayText(l, o.deliver_on), cleanTime].filter(Boolean).join(', ') : '';
+  const handLines = o.status !== 'confirmed' ? [] : o.method === 'delivery'
+    ? [`${TG_EMOJI.pin} ${escTg(t(l, 'toAddress'))}: ${escTg(o.address)}`, when ? `${TG_EMOJI.cal} ${escTg(t(l, 'toDay'))}: ${escTg(when)}` : `${TG_EMOJI.cal} ${escTg(t(l, 'toDayLater'))}`]
+    : [...(where ? [`${TG_EMOJI.pin} ${escTg(t(l, 'pickAt'))}: ${escTg(where)}`] : []), ...(hours ? [`${TG_EMOJI.clock} ${escTg(t(l, 'pickHours'))}: ${escTg(hours)}`] : []), ...(when ? [`${TG_EMOJI.cal} ${escTg(t(l, 'pickDay'))}: ${escTg(when)}`] : [])];
+  return [
+    `${TG_EMOJI.bag} ${escTg(l === 'am' ? config.nameAm : config.name)}: ${escTg(t(l, 'orderNo', { n: o.id }))}`,
+    `${statusCustomEmoji(o)} ${escTg(t(l, stateKey(o)))}`,
+    '',
+    ...lines.map((x) => `• ${x.qty} × ${escTg(x.title)}, ${escTg(sizeName(l, x.size))}: ${escTg(money(l, x.price * x.qty))}`),
+    `${TG_EMOJI.money} ${escTg(t(l, 'total'))}: ${escTg(money(l, o.total))}`,
+    '',
+    `${o.method === 'delivery' ? TG_EMOJI.delivery : TG_EMOJI.pickup} ${escTg(t(l, `m_${o.method}`))}`,
+    ...handLines,
+    ...(s.phone ? [`${TG_EMOJI.phone} ${escTg(localPhone(s.phone))}`] : []),
+    '',
+    `${TG_EMOJI.link} ${escTg(config.origin + href(l, `/order/${o.pid}`))}`,
+  ].join('\n');
+}
 async function send(way: Way, o: Order, tg: Link | null, wa: WaLink | null, mail: MailLink | null) {
   const lines = await linesOf(o.id), s = await settings();
-  if (way === 'telegram') await telegram(tg!.token, 'sendMessage', { chat_id: o.tg_chat, text: orderText(o, lines, s), link_preview_options: { is_disabled: true } });
+  if (way === 'telegram') await sendTgHtml(tg!.token, o.tg_chat!, orderTextTg(o, lines, s), { link_preview_options: { is_disabled: true } });
   else if (way === 'whatsapp') await sendWa(wa!, o.reach, [String(o.id), t(o.lang, stateKey(o)), lines.map((x) => `${x.qty} × ${x.title}, ${sizeName(o.lang, x.size)}`).join('; '), money(o.lang, o.total), handover(o, s).join('. '), config.origin + href(o.lang, `/order/${o.pid}`)]);
   // Anybody can type an address, so one address gets only so many emails from us a day.
   else if (allow(`mail:${o.email.toLowerCase()}`, 12, 24 * HOUR)) await sendMail(mail!, o.email, `${o.lang === 'am' ? config.nameAm : config.name}, ${t(o.lang, 'orderNo', { n: o.id })}: ${t(o.lang, stateKey(o))}`, orderText(o, lines, s), orderHtml(o, lines, s));
@@ -185,9 +261,9 @@ export async function onMessage(x: Update): Promise<{ chat: number; text: string
     const hit = await one<{ id: number }>('UPDATE users SET phone_verified_at = ? WHERE tg_chat = ? AND phone = ? RETURNING id', Date.now(), chat.id, cleanPhone);
     if (hit) {
       await qualifyReferral(hit.id).catch(() => {});
-      return { chat: chat.id, text: '✅ Your phone number is verified!\n✅ ስልክ ቁጥርዎ ተረጋግጧል!', reply_markup: { remove_keyboard: true } };
+      return { chat: chat.id, text: `${TG_EMOJI.ok} Your phone number is verified!\n${TG_EMOJI.ok} ስልክ ቁጥርዎ ተረጋግጧል!`, reply_markup: { remove_keyboard: true } };
     }
-    return { chat: chat.id, text: '⚠️ That Telegram phone number does not match your account phone.', reply_markup: { remove_keyboard: true } };
+    return { chat: chat.id, text: `${TG_EMOJI.warn} That Telegram phone number does not match your account phone.`, reply_markup: { remove_keyboard: true } };
   }
   const key = x.message?.text?.match(/^\/start ([2-9a-zA-Z]{22})$/)?.[1], who = key ? await one<{ id: number; phone_verified_at: number }>('UPDATE users SET tg_chat = ?, tg_key = NULL WHERE tg_key = ? RETURNING id, phone_verified_at', chat.id, key) : undefined;
   if (who) {
@@ -195,13 +271,13 @@ export async function onMessage(x: Update): Promise<{ chat: number; text: string
     const askPhone = !who.phone_verified_at;
     return {
       chat: chat.id,
-      text: `✅ ${t('en', 'tgJoined')}\n✅ ${t('am', 'tgJoined')}${askPhone ? '\n\n📱 Tap below to verify your phone number for free (unlocks rewards & invites):' : ''}${n.changes ? '' : `\n\n🛍️ ${config.origin}/shop`}`,
+      text: `${TG_EMOJI.ok} ${escTg(t('en', 'tgJoined'))}\n${TG_EMOJI.ok} ${escTg(t('am', 'tgJoined'))}${askPhone ? '\n\n📱 Tap below to verify your phone number for free (unlocks rewards & invites):' : ''}${n.changes ? '' : `\n\n${TG_EMOJI.bag} ${escTg(`${config.origin}/shop`)}`}`,
       ...(askPhone ? { reply_markup: { keyboard: [[{ text: '📱 Share phone number', request_contact: true }]], resize_keyboard: true, one_time_keyboard: true } } : {}),
     };
   }
   const o = key ? await orderBy(key) : undefined;
-  if (!o) return { chat: chat.id, text: `👋 ${t('en', 'tgHello')}\n\n👋 ${t('am', 'tgHello')}` };
-  if (o.tg_chat !== null && o.tg_chat !== chat.id) return { chat: chat.id, text: `🔒 ${t(o.lang, 'tgTaken')}` };
+  if (!o) return { chat: chat.id, text: `${TG_EMOJI.wave} ${escTg(t('en', 'tgHello'))}\n\n${TG_EMOJI.wave} ${escTg(t('am', 'tgHello'))}` };
+  if (o.tg_chat !== null && o.tg_chat !== chat.id) return { chat: chat.id, text: `${TG_EMOJI.lock} ${escTg(t(o.lang, 'tgTaken'))}` };
   await run('UPDATE orders SET tg_chat = ?, tg_due = 1 WHERE id = ?', chat.id, o.id);
   return null;
 }
@@ -216,7 +292,7 @@ async function listen() {
       for (const x of Array.isArray(got) ? got : []) {
         offset = x.update_id + 1;
         const reply = await onMessage(x);
-        if (reply) await telegram(token, 'sendMessage', { chat_id: reply.chat, text: reply.text, ...(reply.reply_markup ? { reply_markup: reply.reply_markup } : {}) }).catch(() => {});
+        if (reply) await sendTgHtml(token, reply.chat, reply.text, reply.reply_markup ? { reply_markup: reply.reply_markup } : {}).catch(() => {});
       }
       if (got?.length) void tellCustomers(); else await sleep(Number(process.env.NOTIFY_EVERY ?? 1000));
     } catch (e) { await sleep((e instanceof TelegramError ? Math.min(e.wait, 60) : 30) * 1000); }
