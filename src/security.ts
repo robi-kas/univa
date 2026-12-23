@@ -16,7 +16,7 @@ const CSP = [
   "manifest-src 'self'",
   "form-action 'self'",
   "base-uri 'none'",
-  "frame-ancestors 'none'",
+  "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org",
 ].join('; ');
 
 export const headers: MiddlewareHandler<Env> = async (c, next) => {
@@ -24,7 +24,6 @@ export const headers: MiddlewareHandler<Env> = async (c, next) => {
   const h = c.res.headers;
   h.set('Content-Security-Policy', CSP);
   h.set('X-Content-Type-Options', 'nosniff');
-  h.set('X-Frame-Options', 'DENY');
   if (!h.has('Referrer-Policy')) h.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   h.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
   h.set('Cross-Origin-Opener-Policy', 'same-origin');
