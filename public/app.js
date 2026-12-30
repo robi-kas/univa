@@ -3041,3 +3041,252 @@ initProgressBars();
     scheduleGuestNudge();
   }
 })();
+
+// Corbel admin skin (/owner/* only): sliding pill tabs, rising title, count-ups, gauge, revenue lens, heatmap and donut.
+// Strict CSP: figures are drawn on the server; this only sets CSS custom properties and SVG attributes through the DOM.
+(() => {
+  if (!document.body.classList.contains('is-owner-app')) return;
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const io = (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2);
+  const out = (x) => 1 - Math.pow(1 - x, 3);
+  const tween = (ms, delay, ease, step) => {
+    if (reduce) { step(1); return; }
+    const t0 = performance.now() + delay;
+    const tick = (now) => {
+      const p = Math.max(0, Math.min(1, (now - t0) / ms));
+      step(ease(p));
+      if (p < 1) requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  };
+  // The fixed top bar turns to frosted glass once the page scrolls under it.
+  const topbar = document.querySelector('.adm-topbar');
+  if (topbar) {
+    const mark = () => topbar.classList.toggle('is-scrolled', scrollY > 4);
+    mark();
+    addEventListener('scroll', mark, { passive: true });
+  }
+  const fmtNum = (n) => Math.round(n).toLocaleString('en-US');
+  const fmtMoney = (tpl, n) => (tpl || '#').replace('#', fmtNum(n));
+
+  // Pill tabs: the dark pill's two edges travel on their own toward the next tab.
+  for (const nav of document.querySelectorAll('[data-cb-tabs]')) {
+    const track = nav.querySelector('.cb-tabs-track');
+    const on = nav.querySelector('.cb-tab.on');
+    if (!track || !on) continue;
+    let cur = on;
+    const place = (el) => {
+      track.style.setProperty('--l', `${el.offsetLeft}px`);
+      track.style.setProperty('--r', `${track.offsetWidth - el.offsetLeft - el.offsetWidth}px`);
+    };
+    place(on);
+    requestAnimationFrame(() => nav.classList.add('is-ready'));
+    if (nav.scrollWidth > nav.clientWidth) nav.scrollLeft = on.offsetLeft - 16;
+    nav.addEventListener('click', (e) => {
+      const a = e.target.closest?.('.cb-tab');
+      if (!a || a === cur) return;
+      nav.classList.toggle('to-right', a.offsetLeft > cur.offsetLeft);
+      nav.classList.toggle('to-left', a.offsetLeft < cur.offsetLeft);
+      cur.classList.remove('on'); a.classList.add('on'); cur = a;
+      place(a);
+    });
+    addEventListener('resize', () => place(cur));
+  }
+
+  // Page title: letters ride up out of a per-word mask.
+  for (const h of document.querySelectorAll('[data-cb-rise]')) {
+    if (reduce) break;
+    const text = h.textContent.trim();
+    let n = 0;
+    h.setAttribute('aria-label', text);
+    h.textContent = '';
+    text.split(/\s+/).forEach((w, wi, all) => {
+      const word = document.createElement('span');
+      word.className = 'cb-w'; word.setAttribute('aria-hidden', 'true');
+      for (const ch of Array.from(w)) {
+        const s = document.createElement('span');
+        s.className = 'cb-ch'; s.textContent = ch;
+        s.style.setProperty('--d', `${(n++ * 0.02).toFixed(2)}s`);
+        word.append(s);
+      }
+      h.append(word);
+      if (wi < all.length - 1) h.append(' ');
+    });
+  }
+
+  // Figures count up from zero to the value the server printed.
+  for (const el of document.querySelectorAll('[data-cb-count]')) {
+    const to = Number(el.dataset.cbCount) || 0, tpl = el.dataset.cbTpl;
+    if (!to) continue;
+    const show = (v) => { el.textContent = tpl ? fmtMoney(tpl, v) : fmtNum(v); };
+    show(0);
+    tween(1300, 450, out, (p) => show(to * p));
+  }
+
+  // Gauge: one tweened value drives the arc, the knob, the ticks and the figure.
+  for (const g of document.querySelectorAll('[data-cb-gauge]')) {
+    if (g.dataset.cbGauge === '' || reduce) continue;
+    const score = Number(g.dataset.cbGauge) || 0;
+    const arc = g.querySelector('.cb-gauge-arc'), knobs = g.querySelectorAll('.cb-gauge-knob, .cb-gauge-pip');
+    const ticks = [...g.querySelectorAll('.cb-tick')], fig = g.querySelector('[data-cb-gauge-n]');
+    g.classList.add('is-live');
+    tween(1700, 450, io, (p) => {
+      const x = score * p, a = Math.PI - (x / 100) * Math.PI;
+      arc?.setAttribute('stroke-dasharray', `${x.toFixed(2)} 100`);
+      for (const k of knobs) { k.setAttribute('cx', (120 + 90 * Math.cos(a)).toFixed(1)); k.setAttribute('cy', (125 - 90 * Math.sin(a)).toFixed(1)); }
+      const lit = x > 0.5 ? Math.round((x / 100) * (ticks.length - 1)) : -1;
+      ticks.forEach((t, i) => t.classList.toggle('on', i <= lit));
+      if (fig) fig.textContent = String(Math.round(x));
+    });
+  }
+
+  // Revenue by month: hatched bars, one lens that glides between months, a tooltip that rides with it.
+  for (const root of document.querySelectorAll('[data-cb-rev]')) {
+    const d = root.dataset, M = Number(d.month), Y = Number(d.year), tpl = d.tpl;
+    const cols = [...root.querySelectorAll('.cb-rev-col')], box = root.querySelector('.cb-rev-cols');
+    const plot = root.querySelector('.cb-rev-plot'), lens = root.querySelector('.cb-rev-lens'), lensFill = lens?.querySelector('i');
+    const tipWrap = root.querySelector('.cb-rev-tipwrap'), tip = root.querySelector('.cb-rev-tip');
+    const axis = [...root.querySelectorAll('.cb-rev-gl span')], avgLine = root.querySelector('.cb-rev-avg'), live = root.querySelector('[data-cb-rev-live]');
+    const total = root.querySelector('[data-cb-rev-total]'), seg = root.querySelector('[data-cb-seg]');
+    if (!cols.length || !box || !plot) continue;
+    const val = (c, y) => Number(y === 'cur' ? c.dataset.cur : c.dataset.prev) || 0;
+    const cnt = (c, y) => Number(y === 'cur' ? c.dataset.ncur : c.dataset.nprev) || 0;
+    const top = Math.max(...cols.map((c) => Math.max(val(c, 'cur'), val(c, 'prev')))) * 1.04;
+    let max = 4;
+    if (top > 0) {
+      const mag = Math.pow(10, Math.floor(Math.log10(top / 4)));
+      max = ([1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s * 4 >= top) ?? 10 * mag) * 4;
+    }
+    const short = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(Math.round(n)));
+    const fill = (v) => `${((1 - Math.min(1, v / max)) * 100).toFixed(2)}%`;
+    // nothing is highlighted until the owner points at, focuses or taps a month; a tap pins it, a second tap lets go
+    let year = 'cur', pinned = null, shown = null, first = true;
+    const future = (i) => year === 'cur' && i > M;
+    const yearOf = () => (year === 'cur' ? Y : Y - 1);
+    axis.forEach((s, i) => { s.textContent = short(max * (1 - i / 4)); });
+    const hide = () => {
+      shown = null;
+      root.classList.remove('is-active');
+      cols.forEach((x) => x.classList.remove('is-on'));
+      if (live) live.textContent = '';
+    };
+    const show = (i) => {
+      if (shown === null) { root.classList.add('is-jump'); requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('is-jump'))); }
+      shown = i;
+      root.classList.add('is-active');
+      const c = cols[i], v = future(i) ? 0 : val(c, year), H = plot.clientHeight || 238;
+      cols.forEach((x, j) => x.classList.toggle('is-on', j === i));
+      lens?.style.setProperty('--x', String(i));
+      lensFill?.style.setProperty('--y', fill(v));
+      tipWrap?.style.setProperty('--x', String(i));
+      if (tip) {
+        const yoyOk = year === 'cur' && !future(i) && val(c, 'prev') > 0;
+        const yoy = yoyOk ? (val(c, 'cur') - val(c, 'prev')) / val(c, 'prev') : null;
+        tip.querySelector('.cb-tip-h').textContent = `${c.dataset.name} ${yearOf()}`;
+        const dl = tip.querySelector('dl');
+        dl.replaceChildren(...[[d.lRev, future(i) ? '—' : fmtMoney(tpl, v), ''], [d.lOrders, future(i) ? '—' : fmtNum(cnt(c, year)), ''], [d.lYoy, yoy === null ? '—' : `${yoy >= 0 ? '+' : '−'}${Math.abs(yoy * 100).toFixed(1)}%`, yoy === null ? '' : yoy >= 0 ? 'is-up' : 'is-down']].map(([k, val2, cls]) => {
+          const row = document.createElement('div'), dt = document.createElement('dt'), dd = document.createElement('dd');
+          dt.textContent = k; dd.textContent = val2; if (cls) dd.className = cls;
+          row.append(dt, dd); return row;
+        }));
+        const barTop = (H * (1 - Math.min(1, v / max)));
+        tipWrap?.style.setProperty('--ty', `${Math.max(-10, barTop - tip.offsetHeight - 14).toFixed(0)}px`);
+        // keep the tooltip inside the chart: slide it along with the month, then clamp to the edges
+        const colW = box.clientWidth / 12, tw = tip.offsetWidth, mid = i * colW + colW / 2;
+        const left = Math.max(-40, Math.min(box.clientWidth - tw, mid - tw * (0.1 + (i / 11) * 0.8)));
+        tip.style.setProperty('--tx', `${(left - mid).toFixed(1)}px`);
+      }
+      if (live) live.textContent = `${c.dataset.name} ${yearOf()}: ${future(i) ? '—' : fmtMoney(tpl, v)}`;
+    };
+    const render = () => {
+      const done = cols.filter((_, i) => !future(i));
+      const sum = done.reduce((s, c) => s + val(c, year), 0), avg = done.length ? sum / done.length : 0;
+      cols.forEach((c, i) => {
+        const bar = c.querySelector('.cb-rev-bar i');
+        bar?.style.setProperty('--d', `${(first ? 0.55 + i * 0.045 : 0.05 + i * 0.03).toFixed(2)}s`);
+        bar?.style.setProperty('--y', future(i) ? '100%' : fill(val(c, year)));
+        c.classList.toggle('is-future', future(i));
+        c.setAttribute('aria-label', `${c.dataset.name} ${yearOf()}: ${future(i) ? '—' : fmtMoney(tpl, val(c, year))}`);
+      });
+      const H = plot.clientHeight || 238;
+      avgLine?.style.setProperty('--y', `${(H * (1 - Math.min(1, avg / max))).toFixed(1)}px`);
+      const avgLbl = avgLine?.querySelector('span');
+      if (avgLbl) avgLbl.textContent = `${d.lAvg} ${fmtMoney(tpl, avg)}`;
+      if (total) total.textContent = `${fmtMoney(tpl, sum)} ${year === 'cur' ? d.lSofar : d.lIn}`;
+      if (shown !== null) show(shown);
+      first = false;
+    };
+    requestAnimationFrame(() => requestAnimationFrame(render));
+    setTimeout(() => root.classList.add('is-ready'), reduce ? 0 : 1400);
+    const nearest = (x) => {
+      const r = box.getBoundingClientRect();
+      return Math.max(0, Math.min(11, Math.floor(((x - r.left) / r.width) * 12)));
+    };
+    const rest = () => (pinned === null ? hide() : show(pinned));
+    box.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') { const i = nearest(e.clientX); if (i !== shown) show(i); } });
+    box.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') rest(); });
+    box.addEventListener('click', (e) => {
+      const i = nearest(e.clientX);
+      pinned = pinned === i ? null : i;
+      if (pinned === null && e.pointerType !== 'mouse') hide(); else show(i);
+    });
+    cols.forEach((c, i) => {
+      c.addEventListener('focus', () => { if (c.matches(':focus-visible')) show(i); });
+      c.addEventListener('blur', () => rest());
+      c.addEventListener('keydown', (e) => {
+        const n = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: 11 }[e.key];
+        if (n === undefined || n < 0 || n > 11) return;
+        e.preventDefault();
+        cols[i].tabIndex = -1; cols[n].tabIndex = 0; pinned = n; cols[n].focus();
+      });
+    });
+    seg?.addEventListener('click', (e) => {
+      const b = e.target.closest?.('button[data-y]');
+      if (!b || b.dataset.y === year) return;
+      year = b.dataset.y;
+      for (const x of seg.querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+      seg.style.setProperty('--i', year === 'cur' ? '1' : '0');
+      render();
+    });
+    addEventListener('resize', () => render());
+  }
+
+  // Heatmap: cells land from the middle out, a tooltip follows the pointer.
+  for (const hm of document.querySelectorAll('[data-cb-heat]')) {
+    const cells = [...hm.querySelectorAll('.cb-heat-cell')], tipEl = hm.querySelector('.cb-heat-tip');
+    cells.forEach((c, i) => {
+      c.style.setProperty('--d', `${(0.6 + i * 0.027).toFixed(3)}s`);
+      c.removeAttribute('title');
+      c.addEventListener('pointerenter', () => {
+        if (!tipEl) return;
+        tipEl.textContent = c.dataset.tip || '';
+        tipEl.style.setProperty('--x', `${c.offsetLeft + c.offsetWidth / 2}px`);
+        tipEl.style.setProperty('--y', `${c.offsetTop}px`);
+        tipEl.classList.add('is-on');
+      });
+    });
+    hm.addEventListener('pointerleave', () => tipEl?.classList.remove('is-on'));
+  }
+
+  // Donut: hovering a slice or its legend row lights it and names it in the middle.
+  for (const dn of document.querySelectorAll('[data-cb-donut]')) {
+    const pct = dn.querySelector('[data-cb-donut-pct]'), lbl = dn.querySelector('[data-cb-donut-lbl]');
+    const rows = [...dn.querySelectorAll('.cb-legend button')];
+    const base = [pct?.textContent, lbl?.textContent];
+    let pinned = null;
+    const focus = (i) => {
+      if (i === null) { dn.removeAttribute('data-focus'); if (pct) pct.textContent = base[0]; if (lbl) lbl.textContent = base[1]; return; }
+      dn.dataset.focus = String(i);
+      const r = rows[i];
+      if (r && pct && lbl) { pct.textContent = r.dataset.share; lbl.textContent = r.dataset.label; }
+    };
+    for (const el of dn.querySelectorAll('[data-i]')) {
+      const i = Number(el.dataset.i);
+      el.addEventListener('pointerenter', () => focus(i));
+      el.addEventListener('pointerleave', () => focus(pinned));
+      el.addEventListener('focus', () => focus(i));
+      el.addEventListener('blur', () => focus(pinned));
+      if (el.tagName === 'BUTTON') el.addEventListener('click', () => { pinned = pinned === i ? null : i; el.setAttribute('aria-pressed', String(pinned === i)); focus(pinned); });
+    }
+  }
+})();

@@ -9,7 +9,7 @@ import { CONTENT_KEYS, adById, allAds, allDeliveryZones, allHeroSlides, allSiteC
 import { config } from '../config.ts';
 import type { C, Env } from '../context.ts';
 import { all, one, run, tx } from '../db.ts';
-import { ago, isKey, money, pick, sizeName, type Key } from '../i18n.ts';
+import { ago, isKey, money, num, pick, sizeName, type Key } from '../i18n.ts';
 import { dropLink, lastError, orderText, readLink, saveLink, stateKey, telegram, tellCustomers, wayError } from '../notify.ts';
 import { NEXT, addisDay, checkAgain, linesOfAll, moveOrder, orderBy, refuseProof, sameTxn, setDelivery, type Line, type Order, type Status } from '../orders.ts';
 import { BadPhoto, addPhoto, dropAvatar, dropFiles, dropProof, photosOf, readPhoto, readProof, storePhoto, type Photo } from '../photos.ts';
@@ -62,7 +62,9 @@ const tabs = (c: C, on: string) => {
     ] },
   ];
   const activeItem = groups.flatMap((g) => g.items).find((it) => it.p === on);
-  return html`<div class="adm-mobile-bar">
+  const activeGroup = groups.find((g) => g.items.some((it) => it.p === on));
+  return html`<div class="cb-mesh" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="adm-mobile-bar">
     <button type="button" class="adm-burger" aria-label="${t('adminToggleSide')}" data-adm-open>${icon('menu')}</button>
     <a class="adm-mobile-title" href="${u(activeItem?.p ?? '/owner/dashboard')}">${activeItem ? t(activeItem.k) : t('shopPanel')}</a>
     ${due ? html`<a class="adm-mobile-badge" href="${u('/owner')}">${due}</a>` : html`<span class="adm-mobile-spacer"></span>`}
@@ -98,7 +100,7 @@ const tabs = (c: C, on: string) => {
     <nav class="adm-nav">
       ${groups.map((g) => html`<div class="adm-group">
         <span class="adm-grp-lbl">${t(g.label)}</span>
-        ${g.items.map((it) => html`<a class="adm-link${it.p === on ? ' on' : ''}" href="${u(it.p)}" title="${t(it.k)}"${it.p === on ? html` aria-current="page"` : ''}>
+        ${g.items.map((it) => html`<a class="adm-link${it.p === on ? ' on' : ''}" href="${u(it.p)}" data-tip="${t(it.k)}" aria-label="${t(it.k)}${it.badge ? ` (${it.badge})` : ''}"${it.p === on ? html` aria-current="page"` : ''}>
           <span class="adm-ico">${icon(it.ico)}</span>
           <span class="adm-lbl">${t(it.k)}</span>
           ${it.badge ? html`<b class="adm-badge">${it.badge}</b>` : ''}
@@ -117,7 +119,21 @@ const tabs = (c: C, on: string) => {
         </form>
       </div>
     </div>
-  </aside>`;
+  </aside>
+  ${activeGroup ? html`<nav class="cb-tabs" aria-label="${t(activeGroup.label)}" data-cb-tabs>
+    <div class="cb-tabs-track">
+      ${activeGroup.items.map((it) => html`<a class="cb-tab${it.p === on ? ' on' : ''}" href="${u(it.p)}"${it.p === on ? html` aria-current="page"` : ''}>${t(it.k)}${it.badge ? html`<b class="cb-tab-n">${it.badge}</b>` : ''}</a>`)}
+      <span class="cb-tab-ink" aria-hidden="true"></span>
+    </div>
+  </nav>` : ''}
+  <nav class="cb-dock" aria-label="${t('shopPanel')}">
+    <a class="cb-dock-btn${on === '/owner/dashboard' ? ' on' : ''}" href="${u('/owner/dashboard')}" aria-label="${t('dashTab')}"${on === '/owner/dashboard' ? html` aria-current="page"` : ''}>${icon('dashboard')}</a>
+    <a class="cb-dock-btn${on === '/owner' ? ' on' : ''}" href="${u('/owner')}" aria-label="${t('orders')}${due ? ` (${due})` : ''}"${on === '/owner' ? html` aria-current="page"` : ''}>${icon('box')}${due ? html`<b class="cb-dock-n">${due}</b>` : ''}</a>
+    <a class="cb-dock-btn${on === '/owner/items' ? ' on' : ''}" href="${u('/owner/items')}" aria-label="${t('myItems')}"${on === '/owner/items' ? html` aria-current="page"` : ''}>${icon('shirt')}</a>
+    <span class="cb-dock-sep" aria-hidden="true"></span>
+    <button type="button" class="cb-dock-btn" data-adm-open aria-label="${t('cbOpenMenu')}">${icon('menu')}</button>
+    <button type="button" class="cb-dock-btn" data-theme-toggle aria-label="${t('themeLabel')}"><span class="ico-moon">${icon('moon')}</span><span class="ico-sun">${icon('sun')}</span></button>
+  </nav>`;
 };
 
 const unpaid = (o: Order) => !o.proof_at;
@@ -1680,24 +1696,95 @@ owner.post('/owner/categories/:id{\\d+}/delete', async (c) => {
 });
 
 /* ---------- Phase 6: Admin Dashboard ---------- */
+/* ---------- Corbel-style dashboard pieces. Every figure is drawn on the server; app.js only animates it. ---------- */
+const DAY_MS = 86_400_000, WEEK_MS = 7 * DAY_MS, ADDIS_MS = 3 * 3_600_000;
+const PAID = "status IN ('confirmed','done')";
+const ratio = (now: number, prev: number) => (prev > 0 ? (now - prev) / prev : null);
+const f1 = (n: number) => n.toFixed(1);
+
+function cbDelta(v: V, d: number | null, points = false) {
+  if (d === null || !Number.isFinite(d)) return html`<span class="cb-delta is-flat">—</span>`;
+  const down = d < 0, txt = points ? `${Math.abs(d * 100).toFixed(1)} pt` : `${Math.abs(d * 100).toFixed(1)}%`;
+  return html`<span class="cb-delta${down ? ' is-down' : ''}">${icon('arrowUp')}<span class="sr">${v.t(down ? 'cbDown' : 'cbUp')} </span>${txt}</span>`;
+}
+const cbInfo = (tip: string) => html`<span class="cb-info" tabindex="0" role="note" aria-label="${tip}" title="${tip}">${icon('info')}</span>`;
+
+function cbSpark(vals: number[]) {
+  const lo = Math.min(...vals), span = Math.max(...vals) - lo || 1;
+  const xy = vals.map((x, i) => [4 + i * (76 / Math.max(1, vals.length - 1)), 34 - ((x - lo) / span) * 28] as const);
+  const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${f1(x)} ${f1(y)}`).join(' '), end = xy.at(-1) ?? [80, 20];
+  return html`<svg class="cb-spark" viewBox="0 0 84 40" aria-hidden="true"><path class="cb-spark-area" d="${line} L80 40 L4 40 Z"/><path class="cb-spark-line" d="${line}" pathLength="1"/><circle class="cb-spark-dot" cx="${f1(end[0])}" cy="${f1(end[1])}" r="3.2"/></svg>`;
+}
+function cbBars(vals: number[], w: number, gap: number, cls = 'cb-mbars') {
+  const H = 42, max = Math.max(1, ...vals), n = vals.length, x0 = 84 - (n * w + (n - 1) * gap);
+  return html`<svg class="${cls}" viewBox="0 0 84 42" aria-hidden="true">${vals.map((x, i) => {
+    const h = Math.max(3, (x / max) * H * 0.92), X = x0 + i * (w + gap);
+    return html`<rect class="cb-mbar-track" x="${X}" y="0" width="${w}" height="${H}" rx="${w / 2.4}"/><rect class="cb-mbar${i === n - 1 ? ' is-last' : ''}" x="${X}" y="${f1(H - h)}" width="${w}" height="${f1(h)}" rx="${w / 2.4}"/>`;
+  })}</svg>`;
+}
+function cbRing(share: number) {
+  const p = Math.round(Math.max(0, Math.min(1, share)) * 100);
+  return html`<span class="cb-mring"><svg viewBox="0 0 44 44" aria-hidden="true"><circle class="cb-mring-track" cx="22" cy="22" r="17"/><circle class="cb-mring-fill" cx="22" cy="22" r="17" pathLength="100" stroke-dasharray="${p} 100"/></svg><b>${p}%</b></span>`;
+}
+const GAUGE_ARC = 'M30 125 A90 90 0 0 1 210 125';
+function cbGauge(v: V, score: number | null, d: number | null) {
+  const s = score ?? 0, N = 31, lit = score === null ? -1 : Math.round((s / 100) * (N - 1));
+  const ticks = Array.from({ length: N }, (_, i) => {
+    const a = Math.PI - (i / (N - 1)) * Math.PI, r2 = i % 5 === 0 ? 113 : 109;
+    return html`<line class="cb-tick${i <= lit ? ' on' : ''}" x1="${f1(120 + 104 * Math.cos(a))}" y1="${f1(125 - 104 * Math.sin(a))}" x2="${f1(120 + r2 * Math.cos(a))}" y2="${f1(125 - r2 * Math.sin(a))}"/>`;
+  });
+  const a = Math.PI - (s / 100) * Math.PI, kx = f1(120 + 90 * Math.cos(a)), ky = f1(125 - 90 * Math.sin(a));
+  return html`<div class="cb-gauge" data-cb-gauge="${score === null ? '' : s}">
+    <svg viewBox="0 0 240 136" role="img" aria-label="${v.t('cbPayRate')}: ${score === null ? '—' : s} / 100">
+      <defs><linearGradient id="cbGaugeGrad" x1="0" x2="1" y1="0" y2="0"><stop class="g1" offset="0"/><stop class="g2" offset=".55"/><stop class="g3" offset="1"/></linearGradient></defs>
+      <g>${ticks}</g>
+      <path class="cb-gauge-track" d="${GAUGE_ARC}"/>
+      <path class="cb-gauge-arc" d="${GAUGE_ARC}" pathLength="100" stroke-dasharray="${s} 100"/>
+      <circle class="cb-gauge-knob" r="10" cx="${kx}" cy="${ky}"/><circle class="cb-gauge-pip" r="4" cx="${kx}" cy="${ky}"/>
+    </svg>
+    <div class="cb-gauge-fig"><p><b data-cb-gauge-n>${score === null ? '—' : s}</b>${score === null ? '' : cbDelta(v, d, true)}</p><small>${v.t('cbOf100')}</small></div>
+  </div>`;
+}
+
 owner.get('/owner/dashboard', async (c) => {
-  const v = view(c), { t, u } = v;
-  const [kpi, byStatus, segments, sources, topItems, refStats, adRows, lowStock] = await Promise.all([
-    one<{ rev: number; orders: number; paid: number; customers: number }>(
+  const v = view(c), { t, u, lang } = v;
+  const now = Date.now(), a = now - 30 * DAY_MS, b = now - 60 * DAY_MS;
+  const year = Number(addisDay(now).slice(0, 4)), month = Number(addisDay(now).slice(5, 7)) - 1;
+  const yearStart = Date.UTC(year - 1, 0, 1) - ADDIS_MS;
+  const [k, weeks, signups, months, heat, mix, byStatus, segments, sources, topItems, refStats, adRows, lowStock] = await Promise.all([
+    one<{ rev_now: number; rev_prev: number; n_now: number; n_prev: number; paid_now: number; paid_prev: number; done_now: number; done_prev: number }>(
       `SELECT
-        COALESCE(SUM(CASE WHEN status IN ('confirmed','done') THEN total ELSE 0 END), 0) AS rev,
-        COUNT(*) AS orders,
-        COUNT(*) FILTER (WHERE status IN ('confirmed','done')) AS paid,
-        (SELECT COUNT(*) FROM users WHERE role = 'customer') AS customers
-       FROM orders`,
-    ),
+        COALESCE(SUM(total) FILTER (WHERE ${PAID} AND created_at >= ?1), 0) AS rev_now,
+        COALESCE(SUM(total) FILTER (WHERE ${PAID} AND created_at < ?1), 0) AS rev_prev,
+        COUNT(*) FILTER (WHERE created_at >= ?1) AS n_now,
+        COUNT(*) FILTER (WHERE created_at < ?1) AS n_prev,
+        COUNT(*) FILTER (WHERE ${PAID} AND created_at >= ?1) AS paid_now,
+        COUNT(*) FILTER (WHERE ${PAID} AND created_at < ?1) AS paid_prev,
+        COUNT(*) FILTER (WHERE created_at >= ?1 AND NOT (status = 'new' AND (held = 1 OR proof_at IS NOT NULL))) AS done_now,
+        COUNT(*) FILTER (WHERE created_at < ?1 AND NOT (status = 'new' AND (held = 1 OR proof_at IS NOT NULL))) AS done_prev
+       FROM orders WHERE created_at >= ?2`, a, b),
+    all<{ w: number; rev: number; n: number; paid: number }>(
+      `SELECT FLOOR((?1 - created_at) / ?2)::int AS w, COALESCE(SUM(total) FILTER (WHERE ${PAID}), 0) AS rev, COUNT(*) AS n, COUNT(*) FILTER (WHERE ${PAID}) AS paid
+       FROM orders WHERE created_at > ?3 GROUP BY 1`, now, WEEK_MS, now - 10 * WEEK_MS),
+    one<{ now: number; prev: number; bought: number }>(
+      `SELECT COUNT(*) FILTER (WHERE u.created_at >= ?1) AS now, COUNT(*) FILTER (WHERE u.created_at < ?1) AS prev,
+        COUNT(*) FILTER (WHERE u.created_at >= ?1 AND EXISTS (SELECT 1 FROM orders o WHERE o.user_id = u.id AND o.${PAID})) AS bought
+       FROM users u WHERE u.role = 'customer' AND u.created_at >= ?2`, a, b),
+    all<{ y: number; m: number; rev: number; n: number }>(
+      `SELECT EXTRACT(YEAR FROM t)::int AS y, EXTRACT(MONTH FROM t)::int AS m, SUM(total) AS rev, COUNT(*) AS n
+       FROM (SELECT to_timestamp((created_at + ?2) / 1000.0) AT TIME ZONE 'UTC' AS t, total FROM orders WHERE ${PAID} AND created_at >= ?1) x GROUP BY 1, 2`, yearStart, ADDIS_MS),
+    all<{ d: number; p: number; n: number }>(
+      `SELECT EXTRACT(ISODOW FROM t)::int AS d,
+        CASE WHEN EXTRACT(HOUR FROM t) < 8 THEN 0 WHEN EXTRACT(HOUR FROM t) < 12 THEN 1 WHEN EXTRACT(HOUR FROM t) < 16 THEN 2 ELSE 3 END AS p, COUNT(*) AS n
+       FROM (SELECT to_timestamp((created_at + ?2) / 1000.0) AT TIME ZONE 'UTC' AS t FROM orders WHERE created_at >= ?1) x GROUP BY 1, 2`, now - 8 * WEEK_MS, ADDIS_MS),
+    all<{ k: string; n: number }>(`SELECT provider AS k, COUNT(*) AS n FROM orders WHERE ${PAID} AND created_at >= ? GROUP BY 1 ORDER BY 2 DESC`, now - 90 * DAY_MS),
     all<{ status: string; n: number }>('SELECT status, COUNT(*) AS n FROM orders GROUP BY 1 ORDER BY 2 DESC'),
     all<{ k: string; n: number }>("SELECT COALESCE(NULLIF(persona, ''), 'unset') AS k, COUNT(*) AS n FROM users WHERE role = 'customer' GROUP BY 1 ORDER BY 2 DESC"),
     all<{ k: string; n: number }>("SELECT COALESCE(NULLIF(source, ''), 'unset') AS k, COUNT(*) AS n FROM users WHERE role = 'customer' GROUP BY 1 ORDER BY 2 DESC"),
     all<{ title: string; qty: number; rev: number }>(
       `SELECT l.title, SUM(l.qty) AS qty, SUM(l.qty * l.price) AS rev
        FROM order_lines l JOIN orders o ON o.id = l.order_id
-       WHERE o.status IN ('confirmed','done')
+       WHERE o.${PAID}
        GROUP BY l.title ORDER BY rev DESC LIMIT 8`,
     ),
     one<{ pending: number; qualified: number }>(
@@ -1714,11 +1801,56 @@ owner.get('/owner/dashboard', async (c) => {
        ORDER BY s.qty ASC, i.title ASC LIMIT 12`,
     ),
   ]);
-  const rev = kpi?.rev ?? 0, ordersN = kpi?.orders ?? 0, paidN = kpi?.paid ?? 0, customersN = kpi?.customers ?? 0;
-  const aov = paidN ? Math.round(rev / paidN) : 0;
-  const maxSeg = Math.max(1, ...segments.map((r) => r.n));
-  const maxSrc = Math.max(1, ...sources.map((r) => r.n));
-  const maxSt = Math.max(1, ...byStatus.map((r) => r.n));
+
+  /* the four tiles */
+  const revNow = k?.rev_now ?? 0, revPrev = k?.rev_prev ?? 0, nNow = k?.n_now ?? 0, nPrev = k?.n_prev ?? 0, paidNow = k?.paid_now ?? 0, paidPrev = k?.paid_prev ?? 0;
+  const aovNow = paidNow ? Math.round(revNow / paidNow) : 0, aovPrev = paidPrev ? Math.round(revPrev / paidPrev) : 0;
+  const custNow = signups?.now ?? 0, custPrev = signups?.prev ?? 0;
+  const wk = (i: number) => weeks.find((w) => w.w === i); // 0 = this week, 9 = ten weeks ago
+  const series = (f: (w: { rev: number; n: number; paid: number } | undefined) => number, n: number) => Array.from({ length: n }, (_, i) => f(wk(n - 1 - i)));
+  const revSeries = series((w) => w?.rev ?? 0, 8), nSeries = series((w) => w?.n ?? 0, 6), aovSeries = series((w) => (w?.paid ? w.rev / w.paid : 0), 10);
+  const birrTpl = t('birr', { n: '#' });
+  const fig = (n: number, isMoney: boolean) => html`<p class="cb-fig" data-cb-count="${n}"${isMoney ? html` data-cb-tpl="${birrTpl}"` : ''}>${isMoney ? money(lang, n) : num(n)}</p>`;
+  const tile = (i: number, tone: string, label: Key, tip: Key, value: number, isMoney: boolean, d: number | null, more: string, moreLbl: Key, viz: unknown) =>
+    html`<article class="cb-tile cb-${tone} cb-in" data-cb-i="${i}">
+      <h2 class="cb-tile-h">${t(label)} ${cbInfo(t(tip))}</h2>
+      <div class="cb-tile-body">
+        <div class="cb-tile-fig">${fig(value, isMoney)}<p class="cb-tile-meta">${cbDelta(v, d)}<span>${t('cbVsPrev')}</span></p></div>
+        <div class="cb-tile-viz">${viz}</div>
+      </div>
+      <a class="cb-tile-more" href="${u(more)}">${t(moreLbl)}</a>
+    </article>`;
+
+  /* the gauge: of the orders that are settled one way or the other, how many were paid */
+  const doneNow = k?.done_now ?? 0, donePrev = k?.done_prev ?? 0;
+  const score = doneNow ? Math.round((paidNow / doneNow) * 100) : null;
+  const scoreD = doneNow && donePrev ? paidNow / doneNow - paidPrev / donePrev : null;
+  const [noteH, noteP] = score === null ? ['cbPayNone', 'cbPayNoneSub'] as const : score >= 75 ? ['cbPayGood', 'cbPayGoodSub'] as const : score >= 45 ? ['cbPayMid', 'cbPayMidSub'] as const : ['cbPayLow', 'cbPayLowSub'] as const;
+
+  /* revenue by month, this year and last */
+  const monthName = (m: number) => new Intl.DateTimeFormat(lang === 'am' ? 'am-ET' : 'en-GB', { month: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2001, m, 1)));
+  const cell = (y: number, m: number) => months.find((r) => r.y === y && r.m === m + 1);
+  const cols = Array.from({ length: 12 }, (_, m) => ({ m, name: monthName(m), cur: cell(year, m)?.rev ?? 0, prev: cell(year - 1, m)?.rev ?? 0, ncur: cell(year, m)?.n ?? 0, nprev: cell(year - 1, m)?.n ?? 0 }));
+  const ytd = cols.slice(0, month + 1).reduce((s, x) => s + x.cur, 0);
+
+  /* heatmap: Monday first, four parts of the day */
+  const days = Array.from({ length: 7 }, (_, d) => new Intl.DateTimeFormat(lang === 'am' ? 'am-ET' : 'en-GB', { weekday: 'short', timeZone: 'UTC' }).format(new Date(Date.UTC(2024, 0, 1 + d))));
+  const parts = ['00:00–08:00', '08:00–12:00', '12:00–16:00', '16:00–24:00'];
+  const hv = (d: number, p: number) => heat.find((h) => h.d === d + 1 && h.p === p)?.n ?? 0;
+  const hMax = Math.max(0, ...heat.map((h) => h.n));
+  const level = (n: number) => (n <= 0 || !hMax ? 0 : Math.max(1, Math.ceil((n / hMax) * 4)));
+  const busiest = heat.reduce<{ d: number; p: number; n: number } | null>((best, h) => (!best || h.n > best.n ? h : best), null);
+
+  /* donut: the three biggest providers and the rest */
+  const mixTotal = mix.reduce((s, r) => s + r.n, 0);
+  const segs = [...mix.slice(0, 3).map((r) => ({ label: providerInfo(r.k as ProviderId)?.name ?? r.k, n: r.n })), ...(mix.length > 3 ? [{ label: t('cbOther'), n: mix.slice(3).reduce((s, r) => s + r.n, 0) }] : [])];
+  let acc = 0;
+  const arcs = segs.map((s) => { const len = mixTotal ? (s.n / mixTotal) * 100 : 0, start = acc; acc += len; return { ...s, len, start, pct: Math.round(len) }; });
+  const big = arcs.reduce((bi, s, i) => (s.n > (arcs[bi]?.n ?? 0) ? i : bi), 0);
+  const GAP = arcs.length > 1 ? 1.4 : 0;
+
+  /* the cards kept from before */
+  const maxSeg = Math.max(1, ...segments.map((r) => r.n)), maxSrc = Math.max(1, ...sources.map((r) => r.n)), maxSt = Math.max(1, ...byStatus.map((r) => r.n));
   const barList = (rows: { k: string; n: number }[], max: number, prefix: string) =>
     rows.length
       ? html`<ul class="dash-bars">${rows.map((r) => {
@@ -1728,29 +1860,114 @@ owner.get('/owner/dashboard', async (c) => {
           return html`<li><div class="dash-bar-row"><span>${lbl}</span><b>${r.n}</b></div><div class="dash-bar-track"><span class="dash-bar-fill" data-pct="${pct}"></span></div></li>`;
         })}</ul>`
       : html`<p class="soft">—</p>`;
-  const body = html`<div class="wrap">${tabs(c, '/owner/dashboard')}
-    <div class="dash-page-head">
-      <div><h1>${t('dashHead')}</h1><p class="soft">${t('dashSub')}</p></div>
+  const due = c.get('newOrders');
+
+  const body = html`<div class="wrap cb-dash">${tabs(c, '/owner/dashboard')}
+    <div class="cb-head">
+      <h1 class="cb-rise" data-cb-rise>${t('dashTab')}</h1>
+      <a class="cb-live${due ? '' : ' is-calm'}" href="${u('/owner')}"><span class="cb-ping" aria-hidden="true"></span>${due ? t('cbNeedLook', { n: due }) : t('cbAllClear')}</a>
+    </div>
+    <div class="cb-bar">
+      <p class="cb-faint cb-when">${icon('clock')}<span>${t('cbLast30')}</span></p>
+      <nav class="dash-shortcuts" aria-label="Quick tools">
+        <a class="dash-sc-pill" href="${u('/owner/compressor')}">${icon('sliders')}<span>${t('compTab')}</span></a>
+        <a class="dash-sc-pill" href="${u('/owner/reviews')}">${icon('star')}<span>${t('revTab')}</span></a>
+        <a class="dash-sc-pill" href="${u('/owner/rewards')}#promos">${icon('tag')}<span>Promo Codes</span></a>
+        <a class="dash-sc-pill" href="${u('/owner/brand')}">${icon('store')}<span>${t('cmsTabBrand')}</span></a>
+        <a class="dash-sc-pill" href="${u('/owner/ads')}">${icon('megaphone')}<span>${t('adsTab')}</span></a>
+      </nav>
       <div class="acts">
         <a class="btn" href="${u('/owner/items/new')}">${icon('plus')}<span>${t('addItem')}</span></a>
+        <a class="btn" href="/owner/orders/export.csv">${icon('upload')}<span>${t('cbExport')}</span></a>
         <a class="btn main" href="${u('/owner')}">${icon('box')}<span>${t('orders')}</span></a>
       </div>
     </div>
-    <nav class="dash-shortcuts" aria-label="Quick tools">
-      <a class="dash-sc-pill" href="${u('/owner/compressor')}">${icon('sliders')}<span>${t('compTab')}</span></a>
-      <a class="dash-sc-pill" href="${u('/owner/reviews')}">${icon('star')}<span>${t('revTab')}</span></a>
-      <a class="dash-sc-pill" href="${u('/owner/rewards')}#promos">${icon('tag')}<span>Promo Codes</span></a>
-      <a class="dash-sc-pill" href="${u('/owner/brand')}">${icon('store')}<span>${t('cmsTabBrand')}</span></a>
-      <a class="dash-sc-pill" href="${u('/owner/ads')}">${icon('megaphone')}<span>${t('adsTab')}</span></a>
-    </nav>
-    <div class="dash-kpis">
-      <div class="dash-kpi"><small>${t('dashRev')}</small><b>${money(v.lang, rev)}</b></div>
-      <div class="dash-kpi"><small>${t('dashOrders')}</small><b>${ordersN}</b></div>
-      <div class="dash-kpi"><small>${t('dashAov')}</small><b>${money(v.lang, aov)}</b></div>
-      <div class="dash-kpi"><small>${t('dashCustomers')}</small><b>${customersN}</b></div>
+
+    <section class="cb-kpis" aria-label="${t('cbLast30')}">
+      ${tile(0, 'sky', 'cbRevenue', 'cbTipRev', revNow, true, ratio(revNow, revPrev), '/owner', 'cbSeeOrders', cbSpark(revSeries))}
+      ${tile(1, 'mint', 'cbOrders', 'cbTipOrders', nNow, false, ratio(nNow, nPrev), '/owner', 'cbSeeOrders', cbBars(nSeries, 10, 4.5))}
+      ${tile(2, 'lemon', 'cbAov', 'cbTipAov', aovNow, true, ratio(aovNow, aovPrev), '/owner/items', 'cbSeeItems', cbBars(aovSeries, 5, 3, 'cb-mbars cb-eq'))}
+      ${tile(3, 'coral', 'cbNewCust', 'cbTipCust', custNow, false, ratio(custNow, custPrev), '/owner/users', 'cbSeeUsers', cbRing(custNow ? (signups?.bought ?? 0) / custNow : 0))}
+    </section>
+
+    <div class="cb-grid">
+      <section class="cb-ocean cb-perf cb-in" data-cb-i="4" aria-label="${t('cbPayRate')}">
+        <header class="cb-card-h"><h2>${t('cbPayRate')} ${cbInfo(t('cbPayTip'))}</h2></header>
+        ${cbGauge(v, score, scoreD)}
+        <div class="cb-perf-note"><h3>${t(noteH)}</h3><p>${t(noteP)}</p></div>
+        <a class="cb-perf-link" href="${u('/owner')}">${t('cbReview')} ${icon('arrow')}</a>
+      </section>
+
+      <section class="cb-pane cb-revcard cb-in" data-cb-i="5" aria-label="${t('cbRevChart')}">
+        <div class="cb-rev" data-cb-rev data-tpl="${birrTpl}" data-month="${month}" data-year="${year}"
+          data-l-rev="${t('cbRevenue')}" data-l-orders="${t('cbOrders')}" data-l-yoy="${t('cbVsLastYear')}" data-l-avg="${t('cbAvg')}"
+          data-l-sofar="${t('cbSoFar')}" data-l-in="${t('cbInYear', { y: year - 1 })}">
+          <header class="cb-card-h">
+            <h2>${t('cbRevChart')} ${cbInfo(t('cbRevTip'))}</h2>
+            <span class="cb-faint cb-rev-total" data-cb-rev-total>${money(lang, ytd)} ${t('cbSoFar')}</span>
+            <div class="cb-seg" role="group" aria-label="${t('cbYear')}" data-cb-seg>
+              <span class="cb-seg-ink" aria-hidden="true"></span>
+              <button type="button" data-y="prev" aria-pressed="false">${year - 1}</button>
+              <button type="button" data-y="cur" aria-pressed="true">${year}</button>
+            </div>
+          </header>
+          <div class="cb-rev-plot">
+            <div class="cb-rev-grid" aria-hidden="true">${[0, 1, 2, 3, 4].map(() => html`<div class="cb-rev-gl"><span></span></div>`)}</div>
+            <div class="cb-rev-avg" aria-hidden="true"><span></span></div>
+            <div class="cb-rev-cols" role="group" aria-label="${t('cbMonthsHint')}">
+              <div class="cb-rev-lens" aria-hidden="true"><span><i><em></em></i></span></div>
+              ${cols.map((x) => html`<button type="button" class="cb-rev-col${x.m > month ? ' is-future' : ''}" data-i="${x.m}" data-cur="${x.cur}" data-prev="${x.prev}" data-ncur="${x.ncur}" data-nprev="${x.nprev}" data-name="${x.name}" tabindex="${x.m === month ? 0 : -1}" aria-label="${x.name} ${year}: ${money(lang, x.cur)}">
+                <span class="cb-rev-bar"><i></i></span><span class="cb-rev-m">${x.name}</span>
+              </button>`)}
+              <div class="cb-rev-tipwrap" aria-hidden="true"><div class="cb-tip cb-rev-tip"><p class="cb-tip-h"></p><dl></dl></div></div>
+            </div>
+          </div>
+          <p class="sr" aria-live="polite" data-cb-rev-live></p>
+        </div>
+      </section>
+
+      <section class="cb-pane cb-heatcard cb-in" data-cb-i="6" aria-label="${t('cbHeat')}">
+        <header class="cb-card-h">
+          <h2>${t('cbHeat')} ${cbInfo(t('cbHeatTip'))}</h2>
+          <div class="cb-heat-key" aria-hidden="true"><span>0</span>${[0, 1, 2, 3, 4].map((l) => html`<i class="heat-${l}"></i>`)}<span>${hMax}</span></div>
+        </header>
+        <div class="cb-heat" role="img" data-cb-heat aria-label="${busiest ? t('cbBusiest', { d: days[busiest.d - 1] ?? '', p: parts[busiest.p] ?? '' }) : t('cbNoData')}">
+          <span></span>${days.map((d) => html`<span class="cb-heat-day">${d}</span>`)}
+          ${parts.map((p, pi) => html`<span class="cb-heat-part">${p}</span>${days.map((d, di) => {
+            const n = hv(di, pi), tip = `${t('cbHeatN', { n })} · ${d}, ${p}`;
+            return html`<span class="cb-heat-cell heat-${level(n)}" data-tip="${tip}" title="${tip}"></span>`;
+          })}`)}
+          <div class="cb-tip cb-heat-tip" aria-hidden="true"></div>
+        </div>
+      </section>
+
+      <section class="cb-pane cb-donutcard cb-in" data-cb-i="7" aria-label="${t('cbPayMix')}">
+        <header class="cb-card-h"><h2>${t('cbPayMix')} ${cbInfo(t('cbPayMixTip'))}</h2></header>
+        ${mixTotal ? html`<div class="cb-donut" data-cb-donut>
+          <div class="cb-donut-txt">
+            <p class="cb-fig" data-cb-count="${mixTotal}">${num(mixTotal)}</p>
+            <p class="cb-faint cb-donut-sub">${t('cbPaidOrders')}</p>
+            <ul class="cb-legend">${arcs.map((s, i) => html`<li><button type="button" data-i="${i}" data-share="${s.pct}%" data-label="${s.label}" aria-label="${s.label}: ${num(s.n)} (${s.pct}%)"><i class="c${i + 1}"></i><span>${s.label}</span><b>${num(s.n)}</b></button></li>`)}</ul>
+          </div>
+          <div class="cb-donut-ring">
+            <svg viewBox="0 0 160 160" role="img" aria-label="${t('cbPayMix')}">
+              <circle class="cb-donut-track" cx="80" cy="80" r="62"/>
+              ${arcs.map((s, i) => html`<circle class="cb-donut-seg c${i + 1}" data-i="${i}" cx="80" cy="80" r="62" pathLength="100" stroke-dasharray="${f1(Math.max(0, s.len - GAP))} 100" stroke-dashoffset="${f1(-(s.start + GAP / 2))}"/>`)}
+            </svg>
+            <div class="cb-donut-mid"><b data-cb-donut-pct>${arcs[big]?.pct ?? 0}%</b><small data-cb-donut-lbl>${arcs[big]?.label ?? ''}</small></div>
+          </div>
+        </div>` : html`<p class="soft">${t('cbNoData')}</p>`}
+      </section>
     </div>
+
     <div class="dash-grid">
       <section class="cms-card"><h2>${t('dashByStatus')}</h2>${barList(byStatus.map((r) => ({ k: r.status, n: r.n })), maxSt, 'os_')}</section>
+      <section class="cms-card"><h2>${t('dashTopItems')}</h2>
+        ${topItems.length ? html`<ul class="lines">${topItems.map((it) => html`<li><span>${it.title} <small class="soft">×${it.qty}</small></span><b>${money(lang, it.rev)}</b></li>`)}</ul>` : html`<p class="soft">—</p>`}
+      </section>
+      <section class="cms-card"><h2>${t('dashLowStock')}</h2>
+        ${lowStock.length ? html`<ul class="lines">${lowStock.map((it) => html`<li><a href="${u(`/owner/items/${it.pid}`)}">${it.title} · ${sizeName(lang, it.size)}</a><b class="${it.qty === 0 ? 'err' : ''}">${it.qty}</b></li>`)}</ul>` : html`<p class="soft">All stocked ✓</p>`}
+      </section>
       <section class="cms-card"><h2>${t('dashReferrals')}</h2>
         <div class="dash-ref-row">
           <div class="dash-kpi mini"><small>${t('rwPending')}</small><b>${refStats?.pending ?? 0}</b></div>
@@ -1760,18 +1977,12 @@ owner.get('/owner/dashboard', async (c) => {
       </section>
       <section class="cms-card"><h2>${t('dashSegments')}</h2>${barList(segments, maxSeg, 'p_')}</section>
       <section class="cms-card"><h2>${t('dashSources')}</h2>${barList(sources, maxSrc, 's_')}</section>
-      <section class="cms-card"><h2>${t('dashTopItems')}</h2>
-        ${topItems.length ? html`<ul class="lines">${topItems.map((it) => html`<li><span>${it.title} <small class="soft">×${it.qty}</small></span><b>${money(v.lang, it.rev)}</b></li>`)}</ul>` : html`<p class="soft">—</p>`}
-      </section>
-      <section class="cms-card"><h2>${t('dashLowStock')}</h2>
-        ${lowStock.length ? html`<ul class="lines">${lowStock.map((it) => html`<li><a href="${u(`/owner/items/${it.pid}`)}">${it.title} · ${sizeName(v.lang, it.size)}</a><b class="${it.qty === 0 ? 'err' : ''}">${it.qty}</b></li>`)}</ul>` : html`<p class="soft">All stocked ✓</p>`}
-      </section>
     </div>
     <section class="cms-card dash-ad-card">
       <div class="section-heading"><h2>${t('dashAdPerf')}</h2><a class="text-link" href="${u('/owner/ads')}">${t('adsTab')} ${icon('arrow')}</a></div>
-      ${adRows.length ? html`<ul class="lines">${adRows.slice(0, 6).map((a) => {
-        const ctr = a.impressions ? ((a.clicks / a.impressions) * 100).toFixed(1) : '0.0';
-        return html`<li><span><b>${a.title_en}</b> <small class="soft">(${a.kind} · ${a.scope})</small></span><b>${a.impressions} views · ${a.clicks} clicks · ${ctr}% CTR</b></li>`;
+      ${adRows.length ? html`<ul class="lines">${adRows.slice(0, 6).map((ad) => {
+        const ctr = ad.impressions ? ((ad.clicks / ad.impressions) * 100).toFixed(1) : '0.0';
+        return html`<li><span><b>${ad.title_en}</b> <small class="soft">(${ad.kind} · ${ad.scope})</small></span><b>${ad.impressions} views · ${ad.clicks} clicks · ${ctr}% CTR</b></li>`;
       })}</ul>` : html`<p class="soft">—</p>`}
     </section>
   </div>`;
