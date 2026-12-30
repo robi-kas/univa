@@ -14,6 +14,7 @@ export function card(v: V, i: Card, saved: string[], eager = false, h2 = false, 
   return html`<li class="listing-card"><div class="listing-photo-wrap">${i.photo
     ? html`<img class="listing-glow" src="/photo/${i.photo}-p.webp" alt="" aria-hidden="true" loading="lazy" decoding="async"><div class="listing-photo-frame"><img class="listing-photo" src="/photo/${i.photo}-p.webp" alt="" width="480" height="600" ${eager ? 'fetchpriority=high' : 'loading=lazy'} decoding="async"></div>`
     : html`<div class="listing-photo-frame"><span class="no-photo">${icon(k?.icon ?? 'shirt')}</span></div>`}
+    ${i.fasting ? html`<span class="listing-badge is-fast">${v.t('fastingBadge')}</span>` : ''}
     ${!sizes.length || i.demo ? html`<span class="listing-badge">${v.t(sizes.length ? 'sample' : 'soldOut')}</span>` : (i.stock_total && i.stock_total > 0 && i.stock_total <= 3 ? html`<span class="listing-badge is-low">${v.t('lowStockBadge', { n: i.stock_total })}</span>` : '')}</div>
   <div class="listing-info">${h2 ? html`<h2>${title}</h2>` : html`<h3>${title}</h3>`}
     <p class="listing-price">${money(v.lang, i.price)}</p>

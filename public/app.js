@@ -3305,3 +3305,106 @@ initProgressBars();
     }, () => { if (status) status.textContent = btn.dataset.denied || ''; }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 });
   });
 })();
+
+// Paid-order receipt printer: prints the receipt line by line, then the paper can be pulled down and torn off.
+// Only CSS custom properties and classes change (strict CSP); the receipt itself is server-rendered.
+(() => {
+  const root = document.querySelector('[data-receipt]');
+  if (!root) return;
+  const paper = root.querySelector('[data-rp-paper]'), btn = root.querySelector('[data-rp-btn]'), label = root.querySelector('[data-rp-label]'), status = root.querySelector('[data-rp-status]');
+  if (!paper || !btn) return;
+  root.classList.add('rp-js');
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const TEAR = 74, HOLD = 0.24, REST = { y: 30, r: -2.2 }, LINES = 21;
+  const set = (k, v) => paper.style.setProperty(k, v);
+  const pos = { dx: 0, dy: 0, r: 0 };
+  const place = () => { set('--dx', `${pos.dx.toFixed(1)}px`); set('--dy', `${pos.dy.toFixed(1)}px`); set('--r', `${pos.r.toFixed(2)}deg`); };
+  let phase = 'idle';
+  const show = (p) => {
+    phase = p;
+    root.classList.toggle('is-printing', p === 'printing');
+    root.classList.toggle('is-printed', p === 'printed');
+    root.classList.toggle('is-out', p === 'printed' || p === 'torn');
+    root.classList.toggle('is-cut', p === 'torn' || p === 'leaving');
+    if (label) label.textContent = root.dataset[`l${p === 'leaving' ? 'Torn' : p[0].toUpperCase() + p.slice(1)}`] || label.textContent;
+    if (status) status.textContent = root.dataset[`s${p === 'leaving' ? 'Idle' : p[0].toUpperCase() + p.slice(1)}`] || status.textContent;
+    paper.setAttribute('aria-hidden', String(!(p === 'printed' || p === 'torn')));
+  };
+  // The motor: one line, a short pause, the next; longer pauses where the receipt changes section.
+  const weights = Array.from({ length: LINES }, (_, i) => 1 + ((i * 7) % 5) * 0.13 + (i === 4 || i === 11 || i === 16 ? 0.9 : 0));
+  const sum = weights.reduce((a, b) => a + b, 0);
+  const feedAt = (p) => { // p 0..1 in time -> share of paper out
+    let t = 0;
+    for (let i = 0; i < LINES; i++) {
+      const start = t / sum, move = (t + Math.min(0.62, weights[i] * 0.6)) / sum;
+      if (p < move) return (i + Math.max(0, (p - start) / (move - start))) / LINES;
+      t += weights[i];
+      if (p < t / sum) return (i + 1) / LINES;
+    }
+    return 1;
+  };
+  const print = () => {
+    if (phase !== 'idle') return;
+    if (reduce) { set('--fed', '1'); show('printed'); return; }
+    show('printing');
+    const t0 = performance.now(), dur = 2300;
+    const tick = (now) => {
+      const p = Math.min(1, (now - t0) / dur);
+      set('--fed', feedAt(p).toFixed(4));
+      if (p < 1) requestAnimationFrame(tick); else show('printed');
+    };
+    requestAnimationFrame(tick);
+  };
+  const settle = () => {
+    paper.classList.add('is-settling');
+    pos.dx = 0; pos.dy = REST.y; pos.r = REST.r; place();
+    setTimeout(() => paper.classList.remove('is-settling'), 560);
+  };
+  const tear = () => { show('torn'); if (navigator.vibrate) navigator.vibrate([8, 14, 12]); };
+  const again = () => {
+    show('leaving');
+    paper.classList.add('is-leaving');
+    pos.dy = REST.y + 90; place(); set('--fade', '0');
+    setTimeout(() => {
+      paper.classList.remove('is-leaving');
+      pos.dx = 0; pos.dy = 0; pos.r = 0; place(); set('--fed', '0'); set('--fade', '1');
+      show('idle');
+      requestAnimationFrame(() => print());
+    }, reduce ? 10 : 260);
+  };
+  btn.addEventListener('click', () => {
+    if (phase === 'idle') print();
+    else if (phase === 'printed') { tear(); settle(); }
+    else if (phase === 'torn') again();
+  });
+  // Pulling: the cutter holds the top edge, so the paper gives only a little until it tears.
+  let drag = null;
+  paper.addEventListener('pointerdown', (e) => {
+    if ((phase !== 'printed' && phase !== 'torn') || drag || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    paper.setPointerCapture(e.pointerId);
+    paper.classList.remove('is-settling');
+    drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, bx: pos.dx, by: phase === 'torn' ? pos.dy : 0, free: phase === 'torn' };
+  });
+  paper.addEventListener('pointermove', (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (!drag.free && dy > TEAR) { drag.free = true; drag.by = dy * HOLD - dy; tear(); }
+    if (!drag.free) { pos.dy = dy < 0 ? dy * 0.06 : dy * HOLD; pos.dx = dx * 0.03; pos.r = Math.max(-2.4, Math.min(2.4, -dx * 0.014 * Math.max(0, Math.min(1, dy / TEAR)))); }
+    else { pos.dy = drag.by + dy; pos.dx = drag.bx + dx; pos.r = Math.max(-9, Math.min(9, dx * 0.035)); }
+    place();
+  });
+  const release = (e) => {
+    if (!drag || drag.id !== e.pointerId) return;
+    const free = drag.free;
+    drag = null;
+    if (free) settle();
+    else { paper.classList.add('is-settling'); pos.dx = 0; pos.dy = 0; pos.r = 0; place(); setTimeout(() => paper.classList.remove('is-settling'), 420); }
+  };
+  paper.addEventListener('pointerup', release);
+  paper.addEventListener('pointercancel', release);
+  // Print once by itself when the printer comes into view.
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver((es) => { if (es.some((x) => x.isIntersecting)) { io.disconnect(); setTimeout(print, 350); } }, { threshold: 0.35 });
+    io.observe(root);
+  } else print();
+})();

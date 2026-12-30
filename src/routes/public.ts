@@ -25,11 +25,13 @@ import { steps, tgKey } from './account.ts';
 import { HELP, HELP_KEYS } from '../views/help.ts';
 import { crumbs, crumbsLd, eyebrow, field, glass, heroImg, heroSmall, icon, localPhone, page, verifiedBadge, view, type V } from '../views/layout.ts';
 import { filterQuery, grid, listing, searchBar } from '../views/shop.ts';
+import { receipt } from '../views/receipt.ts';
 import { can } from '../roles.ts';
 import { activeVehicles, vehicleName } from '../riders.ts';
 import { FRESH_MS, km, readPin } from '../geo.ts';
 import { merchantById, publicShops, rankShops, shopBySlug } from '../merchants.ts';
 import { FOOD, isOpen } from '../food.ts';
+import { holidayNear, isFastingDay } from '../ethio.ts';
 
 export const pub = new Hono<Env>();
 
@@ -133,7 +135,7 @@ pub.get('/', async (c) => {
       '@context': 'https://schema.org', '@type': 'WebSite', name: brand, alternateName: v.lang === 'am' ? shopMeta.siteName || config.name : shopMeta.siteNameAm || config.nameAm, url: config.origin + u('/'), inLanguage: v.lang,
       potentialAction: { '@type': 'SearchAction', target: { '@type': 'EntryPoint', urlTemplate: `${config.origin}${u('/shop')}?q={search_term_string}` }, 'query-input': 'required name=search_term_string' },
     }, await storeLd(v.lang)],
-    body: html`
+    body: html`${holidayNote(v, true)}
 <section class="hc-hero" data-hc aria-roledescription="carousel" aria-label="${t('hcPromo')}">
   ${slides.map((sl, idx) => html`<div class="hc-slide${idx === 0 ? ' on' : ''}" aria-hidden="${idx === 0 ? 'false' : 'true'}">
     <img src="${sl.img}"${sl.srcset ? html` srcset="${sl.srcset}" sizes="(max-width: 1400px) 100vw, 1376px"` : ''} alt="" draggable="false" ${idx === 0 ? 'fetchpriority=high' : 'loading=lazy'} decoding="async">
@@ -221,32 +223,44 @@ pub.get('/shops', async (c) => {
     </a></li>`)}</ul>` : html`<p class="empty">${t('shopsNone')}</p>`}
   </div>` });
 });
+/** A week before Enkutatash, Meskel, Genna, Timket or Fasika: a short note to order early (gifts, food, delivery). */
+function holidayNote(v: V, wrap = false) {
+  const h = holidayNear();
+  if (!h) return '';
+  const note = html`<p class="holiday-note" role="note">${icon('star')}<span>${v.t(h.inDays ? 'holSoon' : 'holToday', { h: v.t(`hol_${h.key}` as Key), n: h.inDays })}</span></p>`;
+  return wrap ? html`<div class="wrap">${note}</div>` : note;
+}
 /* ---------- UNIVA Food: restaurants (open ones first) and their menus ---------- */
 const initialsShop = (n: string) => n.trim().split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 2).toUpperCase();
 pub.get('/food', async (c) => {
   const v = view(c), { t, u } = v, near = (c.req.query('near') ?? '').split(','), at = near.length === 2 ? readPin(near[0]!, near[1]!) : null;
-  const list = rankShops(await publicShops('restaurant'), at, km).map((r) => ({ ...r, open: isOpen(r) })).sort((a, b) => Number(b.open) - Number(a.open));
+  const fastOnly = c.req.query('fasting') === '1', fastToday = isFastingDay();
+  const list = rankShops(await publicShops('restaurant'), at, km).map((r) => ({ ...r, open: isOpen(r) })).filter((r) => !fastOnly || r.fast_n > 0).sort((a, b) => Number(b.open) - Number(a.open));
   const trail = [{ name: t('home'), path: '/' }, { name: t('foodNav') }];
   return page(c, { title: t('foodTitle'), desc: t('foodDesc'), path: '/food', index: !at, body: html`<div class="wrap page-top">${crumbs(v, trail)}
     <div class="shops-head"><div><h1>${t('foodTitle')}</h1><p class="soft">${t('foodSub')}</p></div>
       <div class="shops-acts">${at ? html`<a class="btn" href="${u('/food')}">${t('shopsAll')}</a>` : ''}<button type="button" class="btn main" data-near-me data-busy="${t('pinFinding')}" data-denied="${t('pinDenied')}">${icon('pin')}<span>${t('shopsNearMe')}</span></button></div></div>
     <p class="hint" data-near-status aria-live="polite"></p>
-    ${list.length ? html`<ul class="shops-grid">${list.map((r) => html`<li><a class="shop-card${r.open ? '' : ' is-closed'}" href="${u(`/food/${r.slug}`)}">
+    ${holidayNote(v)}
+    <div class="fast-bar${fastToday ? ' is-today' : ''}"><span>${icon('cookie')}<b>${t(fastToday ? 'fastToday' : 'fastNotToday')}</b></span><a class="btn${fastOnly ? ' main' : ''}" href="${u('/food')}${fastOnly ? '' : '?fasting=1'}"${fastOnly ? ' aria-current="true"' : ''}>${t(fastOnly ? 'fastShowAll' : 'fastOnly')}</a></div>
+    ${list.length ? html`<ul class="shops-grid">${list.map((r) => html`<li><a class="shop-card${r.open ? '' : ' is-closed'}" href="${u(`/food/${r.slug}`)}${fastOnly ? '?fasting=1' : ''}">
       <span class="shop-av" aria-hidden="true">${initialsShop(r.shop_name)}</span>
       <span class="shop-txt"><b>${r.shop_name}</b><small>${r.city}${r.dist !== null ? ` · ${r.dist < 1 ? `${Math.round(r.dist * 1000)} m` : `${r.dist.toFixed(1)} km`}` : ''}</small>
-        <span class="shop-meta"><b>${r.open ? t('foodOpen') : r.busy ? t('foodBusy') : t('foodOpensAt', { n: r.open_from })}</b> · ${t('foodPrep', { n: r.prep_min })}${r.reaches ? html` · ${t('shopsReaches')}` : ''}</span></span>
+        <span class="shop-meta"><b>${r.open ? t('foodOpen') : r.busy ? t('foodBusy') : t('foodOpensAt', { n: r.open_from })}</b> · ${t('foodPrep', { n: r.prep_min })}${r.fast_n ? ` · ${t('fastCount', { n: r.fast_n })}` : ''}${r.reaches ? html` · ${t('shopsReaches')}` : ''}</span></span>
     </a></li>`)}</ul>` : html`<p class="empty">${t('foodNone')}</p>`}
   </div>` });
 });
 pub.get('/food/:slug', async (c) => {
   const r = await shopBySlug(c.req.param('slug'));
   if (!r || r.kind !== 'restaurant') throw new HTTPException(404);
-  const v = view(c), { t } = v, items = (await itemsOfMerchant(r.id)).filter((i) => !i.hidden && !i.review), open = isOpen(r);
+  const fastOnly = c.req.query('fasting') === '1', all0 = (await itemsOfMerchant(r.id)).filter((i) => !i.hidden && !i.review);
+  const v = view(c), { t, u } = v, items = fastOnly ? all0.filter((i) => i.fasting) : all0, open = isOpen(r), fastN = all0.filter((i) => i.fasting).length;
   const trail = [{ name: t('home'), path: '/' }, { name: t('foodNav'), path: '/food' }, { name: r.shop_name }];
   return page(c, { title: r.shop_name, desc: r.about || t('foodDesc'), path: `/food/${r.slug}`, index: items.length > 0, body: html`<div class="wrap page-top">${crumbs(v, trail)}
     <div class="shop-hero"><span class="shop-av is-big" aria-hidden="true">${initialsShop(r.shop_name)}</span>
       <div><h1>${r.shop_name}</h1><p class="soft">${r.city} · ${r.open_from}–${r.open_to} · ${t('foodPrep', { n: r.prep_min })}</p>${r.about ? html`<p>${r.about}</p>` : ''}</div></div>
     ${open ? '' : html`<p class="alert" role="alert">${r.busy ? t('foodBusyNote') : t('foodClosedNote', { n: r.open_from })}</p>`}
+    ${fastN ? html`<div class="fast-bar${isFastingDay() ? ' is-today' : ''}"><span>${icon('cookie')}<b>${t(isFastingDay() ? 'fastToday' : 'fastNotToday')}</b></span><a class="btn${fastOnly ? ' main' : ''}" href="${u(`/food/${r.slug}`)}${fastOnly ? '' : '?fasting=1'}">${t(fastOnly ? 'fastShowAll' : 'fastOnly')}</a></div>` : ''}
     ${items.length ? grid(v, items, c.get('saved'), 4, true, open, c.get('bag')) : html`<p class="empty">${t('shopsEmpty')}</p>`}
   </div>` });
 });
@@ -962,6 +976,8 @@ async function orderPage(c: C, o: Order, e: Record<string, string> = {}, txn = '
   ${hasTicket ? html`<a class="btn main tk-open-btn" href="${u(`/order/${o.pid}/ticket`)}">${icon('ticket')}<span>${t('tkView')}</span></a>` : ''}
 </div>
 ${o.status !== 'cancelled' ? paySteps(v, stepNum) : ''}
+${o.status === 'confirmed' && o.delivery_pin && !o.refunded_at ? html`<div class="pay-card ord-pin-card"><span>${icon('lock')}</span><div><b>${t('pinCardTitle')}</b><p class="ord-pin" aria-label="${t('pinCardTitle')}: ${o.delivery_pin.split('').join(' ')}">${o.delivery_pin}</p><small class="soft">${t('pinCardHint')}</small></div></div>` : ''}
+${(o.status === 'confirmed' || o.status === 'done') && !o.refunded_at ? receipt(v, o, lines, (v.lang === 'am' ? shop.siteNameAm || config.nameAm : shop.siteName || config.name), (v.lang === 'am' ? shop.addressAm || shop.address : shop.address) ?? '', ticketCode) : ''}
 ${o.status === 'new' && o.proof_at ? html`<div class="notice ord-status-banner${o.check_state === 'pending' ? ' is-pending' : ''}">
   ${pInfo.logo ? html`<img class="ord-bank-ico" src="${pInfo.logo}" alt="" width="24" height="24">` : ''}
   <div>

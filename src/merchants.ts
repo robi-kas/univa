@@ -31,10 +31,10 @@ export async function setMerchantStatus(id: number, status: MerchantStatus, by: 
 }
 
 /** Shops the public can see: approved, with at least one product on show. */
-export type PublicShop = Pick<Merchant, 'id' | 'shop_name' | 'slug' | 'city' | 'about' | 'lat' | 'lng' | 'delivery_km' | 'kind' | 'open_from' | 'open_to' | 'busy' | 'prep_min'> & { live_n: number; fresh_at: number };
+export type PublicShop = Pick<Merchant, 'id' | 'shop_name' | 'slug' | 'city' | 'about' | 'lat' | 'lng' | 'delivery_km' | 'kind' | 'open_from' | 'open_to' | 'busy' | 'prep_min'> & { live_n: number; fresh_at: number; fast_n: number };
 export const publicShops = (kind: 'shop' | 'restaurant' = 'shop') => all<PublicShop>(
   `SELECT m.id, m.shop_name, m.slug, m.city, m.about, m.lat, m.lng, m.delivery_km, m.kind, m.open_from, m.open_to, m.busy, m.prep_min,
-    count(i.id)::int AS live_n, COALESCE(MAX(i.updated_at), 0)::bigint AS fresh_at
+    count(i.id)::int AS live_n, COALESCE(MAX(i.updated_at), 0)::bigint AS fresh_at, count(i.id) FILTER (WHERE i.fasting = 1)::int AS fast_n
    FROM merchants m JOIN items i ON i.merchant_id = m.id AND i.hidden = 0 AND i.review = ''
    WHERE m.status = 'approved' AND m.kind = ? GROUP BY m.id ORDER BY live_n DESC, m.shop_name LIMIT 500`, kind);
 export const shopBySlug = (slug: string) => one<Merchant>("SELECT * FROM merchants WHERE slug = ? AND status = 'approved'", slug);

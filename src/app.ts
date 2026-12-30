@@ -117,7 +117,7 @@ app.use(async (c, next) => {
   if (who) c.set('saved', await loadSaved(who.id));
   await next();
 });
-app.use((c, next) => ((c.get('user') && /^(?:\/am)?\/owner\/(?:items\/\w+|brand(?:\/[\w-]+)*|ads(?:\/[\w-]+)*|categories(?:\/[\w-]+)*)$/.test(c.req.path)) || (c.get('account') && /^(?:\/am)?\/seller\/items\/\w+$/.test(c.req.path)) ? large : /^(?:\/am)?\/order\/\w{22}\/proof$/.test(c.req.path) ? shot : /^(?:\/am)?\/account\/avatar$/.test(c.req.path) ? avatarLimit : small)(c, next));
+app.use((c, next) => ((c.get('user') && /^(?:\/am)?\/owner\/(?:items\/\w+|brand(?:\/[\w-]+)*|ads(?:\/[\w-]+)*|categories(?:\/[\w-]+)*)$/.test(c.req.path)) || (c.get('account') && /^(?:\/am)?\/seller\/items\/\w+$/.test(c.req.path)) ? large : /^(?:\/am)?\/order\/\w{22}\/proof$/.test(c.req.path) || (c.get('account') && /^(?:\/am)?\/rider\/\w{22}\/delivered$/.test(c.req.path)) ? shot : /^(?:\/am)?\/account\/avatar$/.test(c.req.path) ? avatarLimit : small)(c, next));
 
 const site = new Hono<Env>();
 for (const r of [account, owner, seller, rider, rewards, pub]) site.route('/', r);

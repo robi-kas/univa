@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomInt } from 'node:crypto';
 import type { BagLine } from './bag.ts';
 import { config } from './config.ts';
 import { cat } from './catalog.ts';
@@ -12,7 +12,7 @@ import { byPids, itemOptions, settings, stockOf, type Card } from './shop.ts';
 export type Status = 'new' | 'confirmed' | 'done' | 'cancelled';
 export const CONTACTS = ['telegram', 'whatsapp'] as const;
 export type Contact = (typeof CONTACTS)[number];
-export type Order = { id: number; pid: string; ticket_code: string | null; name: string; phone: string; method: 'pickup' | 'delivery'; address: string; note: string; total: number; status: Status; held: number; hold_until: number; txn: string | null; proof: string | null; proof_at: number | null; refused: number; check_state: '' | 'waiting' | 'pending' | 'ok'; check_why: Why | ''; check_note: string; check_at: number; check_n: number; told: '' | 'telegram' | 'whatsapp' | 'email'; email: string; deliver_on: string; deliver_time: string; user_id: number | null; contact: Contact; reach: string; lang: Lang; tg_chat: number | null; tg_due: number; bank_id: number | null; provider: string; delivery_zone_id: number | null; delivery_fee: number; promo_code: string; promo_discount: number; coins_used: number; coin_discount: number; refund_amount: number; refund_ref: string; refund_note: string; refunded_at: number; refunded_by: number | null; rider_id: number | null; rider_share_bp: number; vehicle_id: number | null; vehicle_fee: number; lat: number | null; lng: number | null; food: number; kitchen: Kitchen; kitchen_at: number; kitchen_due: number; assigned_at: number; picked_at: number; delivered_at: number; created_at: number; updated_at: number };
+export type Order = { id: number; pid: string; ticket_code: string | null; name: string; phone: string; method: 'pickup' | 'delivery'; address: string; note: string; total: number; status: Status; held: number; hold_until: number; txn: string | null; proof: string | null; proof_at: number | null; refused: number; check_state: '' | 'waiting' | 'pending' | 'ok'; check_why: Why | ''; check_note: string; check_at: number; check_n: number; told: '' | 'telegram' | 'whatsapp' | 'email'; email: string; deliver_on: string; deliver_time: string; user_id: number | null; contact: Contact; reach: string; lang: Lang; tg_chat: number | null; tg_due: number; bank_id: number | null; provider: string; delivery_zone_id: number | null; delivery_fee: number; promo_code: string; promo_discount: number; coins_used: number; coin_discount: number; refund_amount: number; refund_ref: string; refund_note: string; refunded_at: number; refunded_by: number | null; rider_id: number | null; rider_share_bp: number; vehicle_id: number | null; vehicle_fee: number; lat: number | null; lng: number | null; food: number; kitchen: Kitchen; kitchen_at: number; kitchen_due: number; delivery_pin: string; pin_tries: number; delivery_photo: string; assigned_at: number; picked_at: number; delivered_at: number; created_at: number; updated_at: number };
 export type Line = { id: number; item_id: number | null; title: string; size: string; price: number; qty: number; merchant_id: number | null; commission_bp: number; ready_at: number };
 export type BagRow = BagLine & { item: Card; sizeName: string; left: number };
 
@@ -180,6 +180,8 @@ export async function moveOrder(o: Order, from: Status, to: Status, paid = false
     if (to === 'confirmed' && !was.held) await take(o.id);
     // A paid food order goes to the kitchen, which has a few minutes to accept it.
     if (to === 'confirmed') await run("UPDATE orders SET kitchen = 'waiting', kitchen_at = ?, kitchen_due = ?, kitchen_told = 0 WHERE id = ? AND food = 1 AND kitchen = ''", now, now + KITCHEN_MIN * 60_000, o.id);
+    // Paid: the customer gets the PIN they give the rider at the door.
+    if (to === 'confirmed') await run("UPDATE orders SET delivery_pin = ? WHERE id = ? AND delivery_pin = ''", String(randomInt(0, 10_000)).padStart(4, '0'), o.id);
     if (to === 'confirmed') {
       await ensureTicketCode(o.id);
       if (o.user_id) await run('UPDATE users SET verified_buyer = 1 WHERE id = ?', o.user_id);

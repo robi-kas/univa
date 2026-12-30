@@ -68,6 +68,7 @@ const RULES: Rule[] = [
   R('POST', `/owner/orders/${PID}/check`, ['orders.pay']),
   R('POST', `/owner/orders/${PID}/refuse`, ['orders.pay']),
   R('GET', `/owner/orders/${PID}/proof`, ['orders.pay']),
+  R('GET', `/owner/orders/${PID}/delivery-photo`, ['orders.view']),
   R('POST', `/owner/orders/${PID}/delete`, ['orders.delete']),
   R('POST', `/owner/orders/${PID}/refund`, ['orders.refund']),
   R('GET', '/owner/items', ['items.view']),

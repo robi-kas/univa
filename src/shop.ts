@@ -2,14 +2,14 @@ import { ALL_SIZES, CONDITIONS, cat } from './catalog.ts';
 import { config } from './config.ts';
 import { all, one, run } from './db.ts';
 
-export type Item = { id: number; pid: string; category: string; title: string; description: string; price: number; condition: string; option_label: string; hidden: number; demo: number; merchant_id: number | null; review: '' | 'pending' | 'rejected'; review_note: string; created_at: number; updated_at: number };
+export type Item = { id: number; pid: string; category: string; title: string; description: string; price: number; condition: string; option_label: string; hidden: number; demo: number; merchant_id: number | null; review: '' | 'pending' | 'rejected'; review_note: string; fasting: number; created_at: number; updated_at: number };
 export type Card = Item & { photo: string | null; sizes: string | null; stock_total?: number | null };
 export type Filters = { category?: string; q?: string; min?: number; max?: number; condition?: string; size?: string; sort: string; page: number };
 
 const SORTS: Record<string, string> = { new: 'i.created_at DESC, i.id DESC', low: 'i.price, i.id DESC', high: 'i.price DESC, i.id DESC' };
 export const sortKeys = Object.keys(SORTS);
 const IN_STOCK = 'EXISTS (SELECT 1 FROM stock s WHERE s.item_id = i.id AND s.qty > 0)';
-const COLS = 'i.id, i.pid, i.category, i.title, i.description, i.price, i.condition, i.option_label, i.hidden, i.demo, i.merchant_id, i.review, i.review_note, i.created_at, i.updated_at';
+const COLS = 'i.id, i.pid, i.category, i.title, i.description, i.price, i.condition, i.option_label, i.hidden, i.demo, i.merchant_id, i.review, i.review_note, i.fasting, i.created_at, i.updated_at';
 const CARD = `${COLS}, (SELECT p.id FROM photos p WHERE p.item_id = i.id ORDER BY p.pos LIMIT 1) AS photo, (SELECT string_agg(s.size, '|') FROM stock s WHERE s.item_id = i.id AND s.qty > 0) AS sizes, (SELECT COALESCE(SUM(s.qty), 0)::int FROM stock s WHERE s.item_id = i.id AND s.qty > 0) AS stock_total`;
 const int = (s: string | undefined, max = 1e9) => (s && /^\d{1,10}$/.test(s.trim()) ? Math.min(Number(s), max) : undefined);
 

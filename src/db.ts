@@ -566,6 +566,12 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS kitchen_due BIGINT NOT NULL DEFAULT 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS kitchen_told INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS kitchen_alerted INTEGER NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS orders_kitchen ON orders(kitchen, kitchen_due) WHERE kitchen IN ('waiting','accepted');
+-- Proof of delivery: the customer gives the rider a 4-digit PIN (5 wrong tries lock it), and the rider may add a private photo.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_pin TEXT NOT NULL DEFAULT '';
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS pin_tries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_photo TEXT NOT NULL DEFAULT '';
+-- Fasting-friendly dishes (ጾም): restaurants tick it; /food can show only these on fasting days.
+ALTER TABLE items ADD COLUMN IF NOT EXISTS fasting INTEGER NOT NULL DEFAULT 0;
 -- The menu category: inactive, so the ordinary shop never lists it; restaurants' menus use it.
 INSERT INTO categories (slug, name_en, name_am, full_en, full_am, icon, sizes_csv, option_label_en, option_label_am, pos, active, created_at)
   VALUES ('food', 'Food', 'ምግብ', 'Food & drinks', 'ምግብና መጠጥ', 'cookie', 'Regular, Large, Family', 'Portion', 'መጠን', 99, 0, (extract(epoch FROM now()) * 1000)::bigint)

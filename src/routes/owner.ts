@@ -458,6 +458,8 @@ owner.get('/owner', async (c) => {
           </div>
 
           ${o.food ? html`<div class="ord-note-box${o.kitchen === 'rejected' && !o.refunded_at ? ' cb-refunded' : ''}"><b>${t('kitHead')}</b><span>${t(o.kitchen ? (`kit_${o.kitchen}` as Key) : 'kit_unpaid')}${o.kitchen === 'rejected' && !o.refunded_at ? ` — ${t('kitRefundNow')}` : ''}</span></div>` : ''}
+          ${o.delivery_photo ? html`<div class="ord-note-box"><b>${t('deliveredProof')}</b><span><a href="${u(`/owner/orders/${o.pid}/delivery-photo`)}" target="_blank" rel="noopener">${t('deliveredPhoto')}</a></span></div>` : ''}
+          ${o.status === 'confirmed' && o.pin_tries >= 5 ? html`<div class="ord-note-box cb-refunded"><b>${t('rdPin')}</b><span>${t('pinLockedAdmin')}</span></div>` : ''}
           ${o.refunded_at ? html`<div class="ord-note-box cb-refunded"><b>${t('refunded')}</b><span>${money(v.lang, o.refund_amount)} · ${o.refund_ref} · ${o.refund_note} · ${ago(v.lang, o.refunded_at)}</span></div>` : ''}
           ${!o.refunded_at && (rowSt === 'confirmed' || rowSt === 'done') && can(c, 'orders.refund') ? html`<details class="cb-refund"><summary class="btn">${t('refundBtn')}</summary>
             <form method="post" action="${u(`/owner/orders/${o.pid}/refund`)}" class="stack" data-confirm="${t('refundAsk', { n: o.id })}">
@@ -539,6 +541,12 @@ owner.post('/owner/orders/:pid/refuse', async (c) => {
 });
 owner.get('/owner/orders/:pid/proof', async (c) => {
   const id = (await orderBy(c.req.param('pid')))?.proof, data = id ? await readProof(id) : null;
+  if (!data) throw new HTTPException(404);
+  return c.body(new Uint8Array(data), 200, { 'Content-Type': 'image/webp', 'Cache-Control': 'private, no-store' });
+});
+/** The rider's photo at the door: private, for staff who look after orders. */
+owner.get('/owner/orders/:pid/delivery-photo', async (c) => {
+  const id = (await orderBy(c.req.param('pid')))?.delivery_photo, data = id ? await readProof(id) : null;
   if (!data) throw new HTTPException(404);
   return c.body(new Uint8Array(data), 200, { 'Content-Type': 'image/webp', 'Cache-Control': 'private, no-store' });
 });
@@ -628,7 +636,7 @@ export async function itemForm(c: C, d: Partial<Draft>, e: Record<string, string
   const optLblVal = d.optionLabel ?? (item ? item.option_label : pick(v.lang, k.optionLabel));
   const customRows = [...customEntries, ['', ''], ['', '']];
   return page(c, { title: t(item ? 'editItem' : 'addItem'), path: mode.base, body: html`<div class="wrap">${mode.nav(c)}</div><div class="panel wide-panel">${eyebrow(pick(v.lang, k.full))}<h1>${t(item ? 'editItem' : 'addItem')}</h1>
-${mode.merchantId ? html`<p class="cb-viewonly" role="note">${icon('shield')}<span>${t('sellerReviewNote')}</span></p>` : ''}
+${mode.merchantId ? html`<p class="cb-info-note" role="note">${icon('shield')}<span>${t('sellerReviewNote')}</span></p>` : ''}
 ${item?.review === 'rejected' && item.review_note ? html`<p class="alert" role="alert">${t('sellerRejectedNote', { n: item.review_note })}</p>` : ''}
 ${Object.keys(e).length ? html`<p class="alert" role="alert">${t('fixErrors')}</p>` : ''}
 <form method="post" enctype="multipart/form-data" action="${action}" class="stack" data-photos="${config.maxPhotos}"><input type="hidden" name="category" value="${k.slug}">
@@ -652,6 +660,7 @@ ${field(v, { name: 'option_label', label: 'Option label (e.g. Size, Weight, Flav
   </div>
   ${e.stock ? html`<p class="err">${t('errStock')}</p>` : ''}
 </fieldset>
+${k.slug === 'food' ? html`<label class="cb-agree"><input type="checkbox" name="fasting" value="1"${item?.fasting || c.req.query('fasting') ? ' checked' : ''}><span><b>${t('fastingDish')}</b> — ${t('fastingDishHint')}</span></label>` : ''}
 ${field(v, { name: 'description', label: t('descOpt'), value: d.description, error: e.description, hint: t('descHint'), area: true, attrs: 'maxlength="2000"' })}
 ${uploadZone({
   id: 'f-photos',
@@ -695,6 +704,7 @@ export async function saveItem(c: C, item?: Item, mode: ItemMode = OWNER_ITEMS) 
       const id = item ? item.id : (await one<{ id: number }>('INSERT INTO items (pid, category, title, description, words, price, condition, option_label, merchant_id, hidden, review, created_at, updated_at) VALUES (?,?,?,?,array_to_tsvector(?::text[]),?,?,?,?,?,?,?,?) RETURNING id', randomId(), d.category, d.title, d.description, words, d.price, d.condition, d.optionLabel, m, m ? 1 : 0, m ? 'pending' : '', now, now))!.id;
       if (item) await run('UPDATE items SET category = ?, title = ?, description = ?, words = array_to_tsvector(?::text[]), price = ?, condition = ?, option_label = ?, updated_at = ? WHERE id = ?', d.category, d.title, d.description, words, d.price, d.condition, d.optionLabel, now, id);
       if (item && m) await run("UPDATE items SET hidden = 1, review = 'pending', review_note = '' WHERE id = ? AND merchant_id = ?", id, m);
+      await run('UPDATE items SET fasting = ? WHERE id = ?', d.category === 'food' && f.get('fasting') === '1' ? 1 : 0, id); // fasting-friendly: menu items only
       await setStock(id, d.stock);
       if (photos.length) await run('DELETE FROM photos WHERE item_id = ?', id);
       for (const [n, p] of photos.entries()) await addPhoto(id, p, n);
@@ -2509,7 +2519,8 @@ owner.post('/owner/payouts/:id{\\d+}', async (c) => {
 /* ---------- Delivery: dispatch board and riders ---------- */
 owner.get('/owner/dispatch', async (c) => {
   const v = view(c), { t, u } = v, board = await riderBoard(), edit = can(c, 'delivery.edit'), vmap = new Map((await allVehicles()).map((x) => [x.id, x])), pickup = await shopPoint();
-  const orders = await all<Order>("SELECT * FROM orders WHERE status = 'confirmed' ORDER BY (rider_id IS NULL) DESC, deliver_on = '', deliver_on, created_at LIMIT 300");
+  // Food that is ready waits for nobody: it comes first; then orders without a rider; then by delivery day.
+  const orders = await all<Order>("SELECT * FROM orders WHERE status = 'confirmed' AND (food = 0 OR kitchen IN ('accepted', 'ready')) ORDER BY (kitchen = 'ready') DESC, (rider_id IS NULL) DESC, deliver_on = '', deliver_on, created_at LIMIT 300");
   const now = Date.now(), pts = [
     ...(pickup ? [{ kind: 'shop', ...pickup, label: t('pickupPoint') }] : []),
     ...orders.filter((o) => o.lat != null && o.lng != null).map((o) => ({ kind: 'order', lat: o.lat!, lng: o.lng!, label: `${t('orderNo', { n: o.id })} · ${o.name}` })),

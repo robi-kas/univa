@@ -38,8 +38,22 @@ export async function kitchenStep(orderId: number, merchantId: number, act: keyo
   const own = await ownerOf(orderId);
   if (!own || own.merchant_id !== merchantId) return false;
   const step = NEXT[act];
-  return (await run(`UPDATE orders SET kitchen = ?, kitchen_at = ?, updated_at = ? WHERE id = ? AND food = 1 AND status = 'confirmed' AND kitchen = ANY(?)`,
+  const ok = (await run(`UPDATE orders SET kitchen = ?, kitchen_at = ?, updated_at = ? WHERE id = ? AND food = 1 AND status = 'confirmed' AND kitchen = ANY(?)`,
     step.to, Date.now(), Date.now(), orderId, step.from)).changes > 0;
+  if (ok) void tellKitchenNews(orderId, step.to).catch(() => {});
+  return ok;
+}
+/** The customer hears what the kitchen did (if they connected Telegram); when the food is ready, so does the rider. */
+async function tellKitchenNews(orderId: number, state: Kitchen) {
+  const link = readLink();
+  if (!link) return;
+  const o = await one<{ pid: string; lang: Lang; tg_chat: number | null; rider_chat: number | null; shop: string }>(
+    `SELECT o.pid, o.lang, o.tg_chat, ru.tg_chat AS rider_chat, (SELECT m.shop_name FROM order_lines l JOIN merchants m ON m.id = l.merchant_id WHERE l.order_id = o.id LIMIT 1) AS shop
+     FROM orders o LEFT JOIN riders r ON r.id = o.rider_id LEFT JOIN users ru ON ru.id = r.user_id WHERE o.id = ?`, orderId);
+  if (!o) return;
+  const url = `${config.origin}${o.lang === 'am' ? '/am' : ''}/order/${o.pid}`;
+  if (o.tg_chat) await sendTgHtml(link.token, o.tg_chat, `🍽 <b>${escTg(t(o.lang, `ordKit_${state}` as never))}</b>\n${escTg(t(o.lang, 'orderNo', { n: orderId }))} · <a href="${escTg(url)}">${escTg(t(o.lang, 'seeOrder'))}</a>`).catch(() => {});
+  if (state === 'ready' && o.rider_chat) await sendTgHtml(link.token, o.rider_chat, `🛵 <b>${escTg(t(o.lang, 'kitTgRiderGo', { n: orderId, shop: o.shop }))}</b>`, { reply_markup: { inline_keyboard: [[{ text: t(o.lang, 'rdTgOpen'), url: `${config.origin}/rider` }]] } }).catch(() => {});
 }
 
 const buttons = (id: number, lang: Lang) => ({ inline_keyboard: [[

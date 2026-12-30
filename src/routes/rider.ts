@@ -14,6 +14,10 @@ import { riderBalanceOf } from '../money.ts';
 import { MIN, limit } from '../security.ts';
 import { icon, localPhone, page, view } from '../views/layout.ts';
 import { portalNav } from '../views/portal.ts';
+import { BadPhoto, dropProof, storeProof } from '../photos.ts';
+import { str } from '../shop.ts';
+
+const PIN_TRIES = 5;
 import { FRESH_MS, mapsTo } from '../geo.ts';
 
 export const rider = new Hono<Env>();
@@ -39,7 +43,7 @@ rider.get('/rider', async (c) => {
   const lines = await linesOfAll(orders.map((o) => o.id));
   return page(c, { title: t('rdToday'), path: '/rider', body: html`<div class="wrap">${nav(c, '/rider')}
     <div class="dash-page-head"><div><h1>${t('rdToday')}</h1><p class="soft">${t(r.status === 'paused' ? 'rdPausedNote' : 'rdTodaySub')}</p></div></div>
-    <p class="cb-viewonly" role="note">${icon('pin')}<span>${r.last_seen_at > Date.now() - FRESH_MS ? t('rdLocLive', { n: ago(v.lang, r.last_seen_at) }) : t('rdLocHow')}</span></p>
+    <p class="cb-info-note" role="note">${icon('pin')}<span>${r.last_seen_at > Date.now() - FRESH_MS ? t('rdLocLive', { n: ago(v.lang, r.last_seen_at) }) : t('rdLocHow')}</span></p>
     ${orders.length ? html`<ul class="u-list">${orders.map((o) => html`<li class="u-card cb-rd-card">
       <div class="u-card-top"><div>
         <b class="u-name-line">${t('orderNo', { n: o.id })} · ${o.name}</b>
@@ -53,7 +57,11 @@ rider.get('/rider', async (c) => {
         <a class="btn" href="tel:${o.phone}">${icon('phone')}<span>${localPhone(o.phone)}</span></a>
         <a class="btn" href="${mapsTo(o)}" target="_blank" rel="noopener noreferrer">${icon('pin')}<span>${t('rdMaps')}</span></a>
         ${o.picked_at
-          ? html`<form method="post" action="${u(`/rider/${o.pid}/delivered`)}" data-confirm="${t('rdDeliveredAsk', { n: o.id })}"><button class="btn main">${icon('check')}<span>${t('rdDelivered')}</span></button></form>`
+          ? o.pin_tries >= PIN_TRIES ? html`<p class="err">${t('rdPinLocked')}</p>` : html`<form method="post" enctype="multipart/form-data" action="${u(`/rider/${o.pid}/delivered`)}" class="rd-done" data-confirm="${t('rdDeliveredAsk', { n: o.id })}">
+              <label class="rd-pin"><span>${t('rdPin')}</span><input name="pin" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" minlength="4" required autocomplete="off" aria-describedby="rd-pin-${o.id}"></label>
+              <small class="soft" id="rd-pin-${o.id}">${t('rdPinHint')}</small>
+              <label class="rd-photo"><span>${t('rdPhoto')}</span><input type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment"></label>
+              <button class="btn main">${icon('check')}<span>${t('rdDelivered')}</span></button></form>`
           : html`<form method="post" action="${u(`/rider/${o.pid}/picked`)}"><button class="btn main">${icon('box')}<span>${t('rdPicked')}</span></button></form>`}
       </div></div>
     </li>`)}</ul>` : html`<p class="empty">${t('rdNone')}</p>`}
@@ -92,9 +100,23 @@ rider.post('/rider/:pid/picked', async (c) => {
   return c.redirect(view(c).u('/rider?ok=changed'), 303);
 });
 rider.post('/rider/:pid/delivered', async (c) => {
-  const r = await self(c), o = await mine(c, r);
-  if (!o.picked_at) return c.redirect(view(c).u('/rider?ok=rdPickFirst'), 303); // picked up first, then delivered
+  const r = await self(c), o = await mine(c, r), back = (ok: string) => c.redirect(view(c).u(`/rider?ok=${ok}`), 303);
+  if (!o.picked_at) return back('rdPickFirst'); // picked up first, then delivered
+  // The customer's PIN proves the hand-over; five wrong tries lock it so it cannot be guessed (staff can still finish the order).
+  if (o.pin_tries >= PIN_TRIES) return back('rdPinLocked');
+  const f = await c.req.formData();
+  if (!o.delivery_pin || str(f, 'pin', 8).trim() !== o.delivery_pin) {
+    await run('UPDATE orders SET pin_tries = pin_tries + 1 WHERE id = ?', o.id);
+    return back(o.pin_tries + 1 >= PIN_TRIES ? 'rdPinLocked' : 'rdPinBad');
+  }
+  const shot = f.get('photo');
+  let photo = '';
+  if (shot && typeof shot !== 'string' && shot.size > 0) {
+    try { photo = await storeProof(Buffer.from(await shot.arrayBuffer())); } catch (e) { if (e instanceof BadPhoto) return back('rdPhotoBad'); throw e; }
+  }
   const res = await moveOrder(o, 'confirmed', 'done');
+  if (res === 'ok' && photo) await run('UPDATE orders SET delivery_photo = ? WHERE id = ?', photo, o.id);
+  else if (photo) await dropProof(photo);
   if (res !== 'ok') return c.redirect(view(c).u('/rider?ok=stale'), 303);
   await logAudit(c, 'rider.delivered', `order:${o.id}`);
   void tellCustomers();

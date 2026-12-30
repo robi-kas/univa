@@ -352,6 +352,7 @@ test('riders: the delivery team adds and dispatches, riders see only their own d
   assert.match((await get(`/order/${key}`)).text, /will bring your order/);
   // The rider sees the customer's details they need; the other rider sees nothing and can do nothing.
   const page1 = (await get('/rider', { cookie: rider1 })).text;
+  assert.ok(!page1.includes('cb-viewonly'), 'the rider page is never view-only: its forms must stay visible');
   assert.ok(page1.includes('Piassa, near the church') && page1.includes('google.com/maps/search'));
   assert.ok(!(await get('/rider', { cookie: rider2 })).text.includes('Piassa, near the church'));
   for (const act of ['picked', 'delivered']) assert.equal((await post(`/rider/${key}/${act}`, { cookie: rider2 })).status, 404);
@@ -361,7 +362,16 @@ test('riders: the delivery team adds and dispatches, riders see only their own d
   await post(`/rider/${key}/picked`, { cookie: rider1 });
   assert.equal((await post(`/owner/dispatch/${key}/unassign`, { cookie: dm })).loc, '/owner/dispatch?ok=stale', 'cannot take back once picked up');
   assert.match((await get(`/order/${key}`)).text, /On the way with Rider/);
-  assert.equal((await post(`/rider/${key}/delivered`, { cookie: rider1 })).loc, '/rider?ok=rdDoneOk');
+  // Proof of delivery: the customer's PIN, shown on their order page; wrong ones are counted and five lock it.
+  const pin = (await by(key)).delivery_pin as string;
+  assert.match(pin, /^\d{4}$/); assert.ok((await get(`/order/${key}`)).text.includes(`>${pin}<`), 'the customer sees their PIN');
+  const wrong = pin === '0000' ? '1111' : '0000';
+  assert.equal((await post(`/rider/${key}/delivered`, { cookie: rider1, multipart: true, body: { pin: wrong } })).loc, '/rider?ok=rdPinBad');
+  assert.equal((await by(key)).status, 'confirmed');
+  assert.equal((await post(`/rider/${key}/delivered`, { cookie: rider1, multipart: true, body: { pin, photo: await blob() } })).loc, '/rider?ok=rdDoneOk');
+  assert.notEqual((await by(key)).delivery_photo, '', 'the photo is kept');
+  assert.equal((await get(`/owner/orders/${key}/delivery-photo`, { cookie: dm })).status, 200, 'the delivery team sees it');
+  assert.equal((await get(`/owner/orders/${key}/delivery-photo`)).status, 303, 'nobody else');
   const o = await by(key); assert.equal(o.status, 'done'); assert.notEqual(o.delivered_at, 0);
   assert.match((await get('/rider/history', { cookie: rider1 })).text, new RegExp(`Order ${o.id}`));
   // Removing a rider makes the account a customer again and ends their sessions.
@@ -408,7 +418,7 @@ test('rider pay: earned on delivery, paid by finance, never more than owed, and 
   const bal = async () => (await row('SELECT COALESCE(SUM(amount), 0)::int AS n FROM rider_ledger WHERE rider_id = ?', rid)).n;
   await post(`/rider/${key}/picked`, { cookie: rc });
   assert.equal(await bal(), 0, 'nothing before delivery');
-  await post(`/rider/${key}/delivered`, { cookie: rc });
+  await post(`/rider/${key}/delivered`, { cookie: rc, multipart: true, body: { pin: (await by(key)).delivery_pin as string } });
   assert.equal(await bal(), 40, '80% of the 50 birr vehicle fee');
   await assert.rejects(run('UPDATE rider_ledger SET amount = 999 WHERE rider_id = ?', rid), /never changed/);
   assert.match((await get('/rider/history', { cookie: rc })).text, /ETB 40/);
@@ -553,10 +563,15 @@ test('UNIVA Food: restaurants, menus, one kitchen per order, Telegram accept/rej
   const tap = (from: number, act: string) => chats.push({ update_id: Date.now() + Math.random(), callback_query: { id: `q${Math.random()}`, from: { id: from }, data: `k:${oa.id}:${act}` } });
   tap(9999, 'accept'); await new Promise((r) => setTimeout(r, 600));
   assert.equal((await by(a)).kitchen, 'waiting', 'strangers cannot accept');
+  await run('UPDATE orders SET tg_chat = 8812 WHERE pid = ?', a); // the customer connected Telegram
+  assert.ok(!(await get('/owner/dispatch', { cookie: boss })).text.includes(`Order ${oa.id} `), 'no rider before the kitchen accepts');
   tap(8811, 'accept'); await until(async () => (await by(a)).kitchen === 'accepted');
+  await until(() => told.some((x) => JSON.parse(x.body).chat_id === 8812 && JSON.parse(x.body).text.includes('cooking')));
   assert.match((await get(`/order/${a}`)).text, /cooking your order/);
   assert.equal((await post(`/seller/kitchen/${oa.id}/ready`, { cookie: ck })).loc, '/seller/orders?ok=changed');
   assert.equal((await by(a)).kitchen, 'ready');
+  await until(() => told.some((x) => JSON.parse(x.body).chat_id === 8812 && JSON.parse(x.body).text.includes('ready')));
+  assert.ok((await get('/owner/dispatch', { cookie: boss })).text.includes(`Order ${oa.id} `), 'ready food shows on dispatch');
   // Rejected: flagged for a refund. Late: the shop's chat hears about it once.
   const b = await paying(dish.pid as string); await move(b, 'new', 'confirmed', fin);
   const ob = await by(b);
@@ -566,6 +581,59 @@ test('UNIVA Food: restaurants, menus, one kitchen per order, Telegram accept/rej
   await run('UPDATE orders SET kitchen_due = 1 WHERE pid = ?', d);
   await until(() => told.some((x) => JSON.parse(x.body).chat_id === 7 && JSON.parse(x.body).text.includes('has not accepted')));
   rmSync(`${dir}/telegram.json`); told.splice(0);
+});
+test('receipt: only on paid orders, with the real lines and total, never before the money is in', async () => {
+  const i = await add2(), key = await paying(i.pid);
+  assert.ok(!(await get(`/order/${key}`)).text.includes('data-receipt'), 'not before payment');
+  await move(key, 'new', 'confirmed');
+  const page = (await get(`/order/${key}`)).text, o = await by(key);
+  assert.ok(page.includes('data-receipt') && page.includes(i.title) && page.includes(String(o.ticket_code)));
+  assert.match(page, /rp-line is-total[\s\S]*ETB 900/);
+});
+test('delivery PIN: five wrong tries lock it, and staff can still finish the order', async () => {
+  const dm = await staff('0911600901', ['delivery']);
+  await post('/owner/riders/add', { cookie: dm, body: { name: 'Pin Rider', phone: '0911600911', password: 'rider-pass-0911', confirm: PW } });
+  const rid = (await row("SELECT r.id FROM riders r JOIN users u ON u.id = r.user_id WHERE u.phone = '+251911600911'")).id as number;
+  const rc = sid(await post('/sign-in', { body: { id: '0911600911', password: 'rider-pass-0911' } }));
+  const i = await add2(), key = await paying(i.pid); await move(key, 'new', 'confirmed');
+  await post(`/owner/dispatch/${key}/assign`, { cookie: dm, body: { rider: String(rid) } }); await post(`/rider/${key}/picked`, { cookie: rc });
+  const pin = (await by(key)).delivery_pin as string, wrong = pin === '0000' ? '1111' : '0000', codes: string[] = [];
+  for (let n = 0; n < 6; n++) codes.push((await post(`/rider/${key}/delivered`, { cookie: rc, multipart: true, body: { pin: wrong } })).loc);
+  assert.deepEqual(codes, ['/rider?ok=rdPinBad', '/rider?ok=rdPinBad', '/rider?ok=rdPinBad', '/rider?ok=rdPinBad', '/rider?ok=rdPinLocked', '/rider?ok=rdPinLocked']);
+  assert.equal((await post(`/rider/${key}/delivered`, { cookie: rc, multipart: true, body: { pin } })).loc, '/rider?ok=rdPinLocked', 'even the right one, once locked');
+  assert.equal((await by(key)).status, 'confirmed');
+  assert.equal((await move(key, 'confirmed', 'done', dm)).status, 303, 'staff finish it after checking with the customer');
+  assert.equal((await by(key)).status, 'done');
+});
+test('Ethiopian calendar: Fasika, feasts and fasting days match known dates', async () => {
+  const { fasika, holidays, isFastingDay, holidayNear } = await import('../src/ethio.ts');
+  assert.deepEqual([2024, 2025, 2026, 2027].map(fasika), ['2024-05-05', '2025-04-20', '2026-04-12', '2027-05-02']);
+  assert.deepEqual(holidays(2023).filter((h) => h.key !== 'fasika').map((h) => h.date), ['2023-01-07', '2023-01-19', '2023-09-12', '2023-09-28']);
+  assert.deepEqual(holidays(2024).filter((h) => h.key !== 'fasika').map((h) => h.date), ['2024-01-07', '2024-01-20', '2024-09-11', '2024-09-27']);
+  const fast = { '2026-10-07': true, '2026-10-08': false, '2026-04-15': false, '2026-03-10': true, '2026-08-10': true, '2026-12-30': true, '2027-01-07': false, '2026-05-27': false, '2026-06-03': true };
+  for (const [d, want] of Object.entries(fast)) assert.equal(isFastingDay(d), want, d);
+  assert.deepEqual(holidayNear('2026-09-22'), { key: 'meskel', date: '2026-09-27', inDays: 5 });
+  assert.equal(holidayNear('2026-10-15'), null);
+});
+test('fasting menu: restaurants mark dishes, /food can show only fasting food, shops cannot mark products', async () => {
+  const biz = await staff('0911601001', ['business']), prod = await staff('0911601002', ['product']);
+  const ck = await customer('0911601011');
+  await apply(ck, { shop_name: 'Abebe Bayaynetu', phone: '0911601011', kind: 'restaurant' });
+  const m = await row("SELECT m.* FROM merchants m JOIN users u ON u.id = m.user_id WHERE u.phone = '+251911601011'");
+  await post(`/owner/merchants/${m.id}/approve`, { cookie: biz });
+  await post('/seller/profile', { cookie: ck, body: { shop_name: 'Abebe Bayaynetu', phone: '0911601011', city: 'Hawassa', address: 'Piassa road', delivery_km: '8', payout_provider: '', open_from: '00:00', open_to: '23:59', prep_min: '20' } });
+  await sellerAdd(ck, { category: 'food', title: 'Beyaynetu platter', s0: '20', fasting: '1' });
+  await sellerAdd(ck, { category: 'food', title: 'Doro wat', s0: '20' });
+  for (const title of ['Beyaynetu platter', 'Doro wat']) await post(`/owner/items/${(await row('SELECT pid FROM items WHERE title = ?', title)).pid}/review`, { cookie: prod, body: { decision: 'approve' } });
+  assert.deepEqual([(await row("SELECT fasting FROM items WHERE title = 'Beyaynetu platter'")).fasting, (await row("SELECT fasting FROM items WHERE title = 'Doro wat'")).fasting], [1, 0]);
+  const menuAll = (await get(`/food/${m.slug}`)).text, menuFast = (await get(`/food/${m.slug}?fasting=1`)).text;
+  assert.ok(menuAll.includes('Beyaynetu platter') && menuAll.includes('Doro wat'));
+  assert.ok(menuFast.includes('Beyaynetu platter') && !menuFast.includes('Doro wat'), 'only fasting dishes');
+  assert.ok((await get('/food?fasting=1')).text.includes('Abebe Bayaynetu'));
+  assert.ok(!(await get('/food?fasting=1')).text.includes('Lake Kitchen'), 'restaurants without fasting dishes are left out');
+  // A shop product is never marked fasting, whatever the form says.
+  const i = await add({ fasting: '1' });
+  assert.equal((await row('SELECT fasting FROM items WHERE pid = ?', i.pid)).fasting, 0);
 });
 let itemsStaff = '';
 /** Adds a product with its own product manager, so busy tests do not use up the main account's 120 admin actions a minute. */
