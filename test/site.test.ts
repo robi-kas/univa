@@ -314,6 +314,53 @@ test('merchant money: commission is fixed per order, earnings book on delivery, 
   assert.deepEqual([(await by(o2)).status, await left(it.id as number)], ['cancelled', before]);
   assert.equal(await bal(), 310 - 900 + 90);
 });
+test('riders: the delivery team adds and dispatches, riders see only their own deliveries and mark them done', async () => {
+  const dm = await staff('0911600301', ['delivery']), sup = await staff('0911600302', ['support']), prod = await staff('0911600303', ['product']);
+  const add = (body: Record<string, string>) => post('/owner/riders/add', { cookie: dm, body: { vehicle: 'motorbike', confirm: PW, ...body } });
+  assert.equal((await add({ name: 'Rider One', phone: '0911600311', password: 'short-pw1' })).loc, '/owner/riders?ok=teamWeakPw');
+  assert.equal((await add({ name: 'Rider One', phone: '0911600311', password: 'rider-pass-0001', confirm: 'wrong-password' })).loc, '/owner/riders?ok=teamBadConfirm');
+  assert.equal((await add({ name: 'Rider One', phone: '0911600311', password: 'rider-pass-0001' })).loc, '/owner/riders?ok=riderAdded');
+  assert.equal((await add({ name: 'Rider Two', phone: '0911600312', password: 'rider-pass-0002' })).loc, '/owner/riders?ok=riderAdded');
+  assert.equal((await post('/owner/riders/add', { cookie: sup, body: { name: 'X', phone: '0911600313', password: 'rider-pass-0003', confirm: PW } })).status, 404, 'support looks, does not add');
+  assert.equal((await get('/owner/dispatch', { cookie: sup })).status, 200);
+  assert.equal((await get('/owner/dispatch', { cookie: prod })).status, 404);
+  const rid = async (phone: string) => (await row(`SELECT r.id FROM riders r JOIN users u ON u.id = r.user_id WHERE u.phone = '+251${phone.slice(1)}'`)).id as number;
+  const r1 = await rid('0911600311'), r2 = await rid('0911600312');
+  const one1 = await post('/sign-in', { body: { id: '0911600311', password: 'rider-pass-0001' } }), rider1 = sid(one1);
+  assert.equal(one1.loc, '/rider', 'riders land on their page');
+  const rider2 = sid(await post('/sign-in', { body: { id: '0911600312', password: 'rider-pass-0002' } }));
+  assert.equal((await get('/owner', { cookie: rider1 })).status, 404);
+  assert.equal((await get('/rider', { cookie: buyerCookie || (await buyer()) })).status, 404, 'customers are not riders');
+  // A paid order: dispatch suggests the least busy rider and assigns.
+  const i = await add2(), key = await paying(i.pid); await move(key, 'new', 'confirmed');
+  assert.match((await get('/owner/dispatch', { cookie: dm })).text, /suggested/);
+  assert.equal((await post(`/owner/dispatch/${key}/assign`, { cookie: sup, body: { rider: String(r1) } })).status, 404);
+  await post(`/owner/riders/${r2}/pause`, { cookie: dm });
+  assert.equal((await post(`/owner/dispatch/${key}/assign`, { cookie: dm, body: { rider: String(r2) } })).loc, '/owner/dispatch?ok=dispBadRider', 'paused riders get nothing');
+  assert.equal((await post(`/owner/dispatch/${key}/assign`, { cookie: dm, body: { rider: String(r1) } })).loc, '/owner/dispatch?ok=dispAssigned');
+  assert.match((await get(`/order/${key}`)).text, /will bring your order/);
+  // The rider sees the customer's details they need; the other rider sees nothing and can do nothing.
+  const page1 = (await get('/rider', { cookie: rider1 })).text;
+  assert.ok(page1.includes('Piassa, near the church') && page1.includes('google.com/maps/search'));
+  assert.ok(!(await get('/rider', { cookie: rider2 })).text.includes('Piassa, near the church'));
+  for (const act of ['picked', 'delivered']) assert.equal((await post(`/rider/${key}/${act}`, { cookie: rider2 })).status, 404);
+  // Picked up first, then delivered; delivering makes the order done.
+  assert.equal((await post(`/rider/${key}/delivered`, { cookie: rider1 })).loc, '/rider?ok=rdPickFirst');
+  assert.equal((await post(`/owner/riders/${r1}/remove`, { cookie: dm })).loc, '/owner/riders?ok=riderBusy', 'open deliveries first');
+  await post(`/rider/${key}/picked`, { cookie: rider1 });
+  assert.equal((await post(`/owner/dispatch/${key}/unassign`, { cookie: dm })).loc, '/owner/dispatch?ok=stale', 'cannot take back once picked up');
+  assert.match((await get(`/order/${key}`)).text, /On the way with Rider/);
+  assert.equal((await post(`/rider/${key}/delivered`, { cookie: rider1 })).loc, '/rider?ok=rdDoneOk');
+  const o = await by(key); assert.equal(o.status, 'done'); assert.notEqual(o.delivered_at, 0);
+  assert.match((await get('/rider/history', { cookie: rider1 })).text, new RegExp(`Order ${o.id}`));
+  // Removing a rider makes the account a customer again and ends their sessions.
+  assert.equal((await post(`/owner/riders/${r1}/remove`, { cookie: dm })).loc, '/owner/riders?ok=changed');
+  assert.equal((await row("SELECT role FROM users WHERE phone = '+251911600311'")).role, 'customer');
+  assert.equal((await get('/rider', { cookie: rider1 })).status, 303);
+});
+let itemsStaff = '';
+/** Adds a product with its own product manager, so busy tests do not use up the main account's 120 admin actions a minute. */
+const add2 = async () => add({ s0: '9' }, itemsStaff ||= await staff('0911777003', ['product']));
 test('the shop tools need a sign-in, every one of them', async () => {
   const i = await add(); await order(`${i.pid}.0.1`, 900); const o = (await lastOrder());
   for (const l of ['', '/am']) {

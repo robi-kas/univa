@@ -26,6 +26,7 @@ import { HELP } from '../views/help.ts';
 import { STAFF_ROLES, can, canOpen, guard, isStaffRole, type Perm, type StaffRole } from '../roles.ts';
 import { MERCHANT_STATUSES, merchantById, merchantNames, setMerchantStatus, type Merchant, type MerchantStatus } from '../merchants.ts';
 import { balances, recordPayout, reverseSales } from '../money.ts';
+import { DEFAULT_SHARE_BP, VEHICLES, assignRider, riderBoard, riderById, suggestRider, tellRider, unassignRider } from '../riders.ts';
 
 /** Everything the shop does. Staff accounts are made on the command line only: signing up on the site never gives access here. */
 export const owner = new Hono<Env>();
@@ -54,6 +55,10 @@ const tabs = (c: C, on: string) => {
     { label: 'adminGrpOverview', items: [
       { p: '/owner/dashboard', k: 'dashTab', ico: 'dashboard' },
       { p: '/owner', k: 'orders', ico: 'box', badge: due || undefined },
+    ] },
+    { label: 'adminGrpDelivery', items: [
+      { p: '/owner/dispatch', k: 'dispTab', ico: 'pin' },
+      { p: '/owner/riders', k: 'ridersTab', ico: 'users' },
     ] },
     { label: 'adminGrpCatalog', items: [
       { p: '/owner/items', k: 'myItems', ico: 'shirt' },
@@ -2469,6 +2474,144 @@ owner.post('/owner/payouts/:id{\\d+}', async (c) => {
   if (r !== 'ok') return back(r === 'over' ? 'payOver' : 'payNoAccount');
   await logAudit(c, 'payout.record', `merchant:${id}`, `${amount} ETB, ref ${reference}`);
   return back('payDone');
+});
+
+/* ---------- Delivery: dispatch board and riders ---------- */
+owner.get('/owner/dispatch', async (c) => {
+  const v = view(c), { t, u } = v, board = await riderBoard(), best = suggestRider(board), edit = can(c, 'delivery.edit');
+  const orders = await all<Order>("SELECT * FROM orders WHERE status = 'confirmed' ORDER BY (rider_id IS NULL) DESC, deliver_on = '', deliver_on, created_at LIMIT 300");
+  const lines = await linesOfAll(orders.map((o) => o.id)), names = new Map(board.map((r) => [r.id, r.name]));
+  const waiting = orders.filter((o) => !o.rider_id).length;
+  const body = html`<div class="wrap cb-dash">${tabs(c, '/owner/dispatch')}
+    <div class="dash-page-head"><div><h1>${t('dispTab')}</h1><p class="soft">${t('dispSub')}</p></div></div>
+    <section class="cb-kpis cb-kpis-3">
+      <article class="cb-tile cb-sky cb-in"><h2 class="cb-tile-h">${t('dispWaiting')}</h2><p class="cb-fig">${waiting}</p></article>
+      <article class="cb-tile cb-mint cb-in"><h2 class="cb-tile-h">${t('dispOut')}</h2><p class="cb-fig">${orders.length - waiting}</p></article>
+      <article class="cb-tile cb-lemon cb-in"><h2 class="cb-tile-h">${t('dispRidersOn')}</h2><p class="cb-fig">${board.filter((r) => r.status === 'active').length}</p></article>
+    </section>
+    ${orders.length ? html`<ul class="u-list">${orders.map((o) => { const n = (lines.get(o.id) ?? []).reduce((s2, l) => s2 + l.qty, 0); return html`<li class="u-card">
+      <div class="u-card-top"><div>
+        <b class="u-name-line">${t('orderNo', { n: o.id })} · ${o.name}</b>
+        <span class="st ${o.picked_at ? 'confirmed' : 'new'}">${t(!o.rider_id ? 'dispNoRider' : o.picked_at ? 'rdOnTheWay' : 'rdToPick')}</span>
+        <p class="soft">${o.address}</p>
+        <p class="soft">${o.deliver_on ? `${t('toDay')}: ${o.deliver_on}${o.deliver_time ? `, ${o.deliver_time}` : ''} · ` : ''}${t('rdTgItems', { n })} · ${t('deliveryFeeLbl')} ${money(v.lang, o.delivery_fee)}</p>
+      </div><div class="u-stats">${o.rider_id ? html`<span><b>${names.get(o.rider_id) ?? '—'}</b> ${t('dispRider')}</span>` : ''}</div></div>
+      ${edit && !o.picked_at ? html`<div class="u-acts"><div class="u-acts-end">
+        <form method="post" action="${u(`/owner/dispatch/${o.pid}/assign`)}" class="cb-merch-act">
+          <select name="rider" aria-label="${t('dispRider')}" required>${board.filter((r) => r.status === 'active').map((r) => html`<option value="${r.id}"${(o.rider_id ?? best?.id) === r.id ? ' selected' : ''}>${r.name} · ${t('dispLoad', { n: r.load })}${r.id === best?.id ? ` · ${t('dispSuggested')}` : ''}${r.tg_chat ? '' : ` · ${t('dispNoTg')}`}</option>`)}</select>
+          <button class="btn main">${t(o.rider_id ? 'dispReassign' : 'dispAssign')}</button>
+        </form>
+        ${o.rider_id ? html`<form method="post" action="${u(`/owner/dispatch/${o.pid}/unassign`)}"><button class="btn">${t('dispUnassign')}</button></form>` : ''}
+      </div></div>` : ''}
+    </li>`; })}</ul>` : html`<p class="empty">${t('dispNone')}</p>`}
+  </div>`;
+  return page(c, { title: t('dispTab'), path: '/owner/dispatch', body });
+});
+owner.post('/owner/dispatch/:pid/:act{assign|unassign}', async (c) => {
+  const o = await orderBy(c.req.param('pid')), f = await c.req.formData();
+  if (!o) throw new HTTPException(404);
+  if (c.req.param('act') === 'unassign') {
+    const ok = await unassignRider(o.id);
+    if (ok) await logAudit(c, 'dispatch.unassign', `order:${o.id}`);
+    return c.redirect(view(c).u(`/owner/dispatch?ok=${ok ? 'changed' : 'stale'}`), 303);
+  }
+  const rid = Number(str(f, 'rider', 12)), r = await assignRider(o.id, rid);
+  if (r !== 'ok') return c.redirect(view(c).u(`/owner/dispatch?ok=${r === 'rider' ? 'dispBadRider' : 'stale'}`), 303);
+  await logAudit(c, 'dispatch.assign', `order:${o.id}`, `rider:${rid}`);
+  void tellRider(o.id, o.lang);
+  return c.redirect(view(c).u('/owner/dispatch?ok=dispAssigned'), 303);
+});
+
+owner.get('/owner/riders', async (c) => {
+  const v = view(c), { t, u } = v, board = await riderBoard(), edit = can(c, 'delivery.edit');
+  const vehicleOpts = VEHICLES.map((x) => [x, t(`veh_${x}` as Key)] as [string, string]);
+  const body = html`<div class="wrap">${tabs(c, '/owner/riders')}
+    <div class="dash-page-head"><div><h1>${t('ridersTab')}</h1><p class="soft">${t('ridersSub', { n: (DEFAULT_SHARE_BP / 100).toString() })}</p></div></div>
+    ${edit ? html`<div class="cb-team-grid">
+      <details class="cms-card adm-create-card"><summary class="adm-create-sum"><span class="adm-create-ico">${icon('plus')}</span><span><b>${t('riderAdd')}</b><small>${t('riderAddSub')}</small></span></summary>
+        <form method="post" action="${u('/owner/riders/add')}" class="stack cms-subform"><div class="cms-cols-2">
+          ${field(v, { id: 'rd-name', name: 'name', label: t('name'), required: true, attrs: 'maxlength="50" autocomplete="off"' })}
+          ${field(v, { id: 'rd-phone', name: 'phone', label: t('phone'), type: 'tel', required: true, attrs: 'maxlength="20" autocomplete="off" placeholder="09..."' })}
+          ${field(v, { id: 'rd-pw', name: 'password', label: t('teamTheirPw'), type: 'password', hint: t('passwordHint'), required: true, attrs: 'minlength="10" maxlength="200" autocomplete="new-password"' })}
+          ${field(v, { id: 'rd-veh', name: 'vehicle', label: t('riderVehicle'), options: vehicleOpts })}
+          ${field(v, { id: 'rd-confirm', name: 'confirm', label: t('teamConfirm'), type: 'password', required: true, attrs: 'maxlength="200" autocomplete="current-password"' })}
+        </div><button class="btn main">${t('riderAddBtn')}</button></form>
+      </details>
+      <details class="cms-card adm-create-card"><summary class="adm-create-sum"><span class="adm-create-ico">${icon('users')}</span><span><b>${t('riderPromote')}</b><small>${t('riderPromoteSub')}</small></span></summary>
+        <form method="post" action="${u('/owner/riders/promote')}" class="stack cms-subform"><div class="cms-cols-2">
+          ${field(v, { id: 'rp-phone', name: 'phone', label: t('phone'), type: 'tel', required: true, attrs: 'maxlength="20" autocomplete="off" placeholder="09..."' })}
+          ${field(v, { id: 'rp-pw', name: 'password', label: t('teamNewPw'), type: 'password', hint: t('teamNewPwHint'), required: true, attrs: 'minlength="10" maxlength="200" autocomplete="new-password"' })}
+          ${field(v, { id: 'rp-veh', name: 'vehicle', label: t('riderVehicle'), options: vehicleOpts })}
+          ${field(v, { id: 'rp-confirm', name: 'confirm', label: t('teamConfirm'), type: 'password', required: true, attrs: 'maxlength="200" autocomplete="current-password"' })}
+        </div><button class="btn main">${t('riderAddBtn')}</button></form>
+      </details>
+    </div>` : ''}
+    ${board.length ? html`<ul class="u-list">${board.map((r) => html`<li class="u-card${r.status === 'paused' ? ' is-suspended' : ''}">
+      <div class="u-card-top"><div class="u-id-row"><span class="u-av is-init">${initialsOf(r.name)}</span><div>
+        <b class="u-name-line">${r.name}</b> <span class="st ${r.status === 'active' ? 'confirmed' : 'cancelled'}">${t(r.status === 'active' ? 'riderActive' : 'riderPaused')}</span>
+        <p class="soft">${localPhone(r.phone)} · ${t(`veh_${r.vehicle}` as Key)} · ${r.tg_chat ? t('riderTgOn') : t('dispNoTg')}</p>
+      </div></div><div class="u-stats"><span><b>${r.load}</b> ${t('riderOpen')}</span><span><b>${r.done_today}</b> ${t('riderToday')}</span><span><b>${(r.share_bp / 100).toString()}%</b> ${t('riderShare')}</span></div></div>
+      ${edit ? html`<div class="u-acts"><div class="u-acts-end">
+        <form method="post" action="${u(`/owner/riders/${r.id}/share`)}" class="cb-merch-act"><input name="percent" inputmode="decimal" maxlength="5" required value="${(r.share_bp / 100).toString()}" aria-label="${t('riderShare')} %"><button class="btn">${t('merchSetCommission')}</button></form>
+        <form method="post" action="${u(`/owner/riders/${r.id}/${r.status === 'active' ? 'pause' : 'activate'}`)}"><button class="btn">${t(r.status === 'active' ? 'riderPause' : 'riderActivate')}</button></form>
+        <form method="post" action="${u(`/owner/riders/${r.id}/remove`)}" data-confirm="${t('teamRemoveAsk', { n: r.name })}"><button class="btn danger">${t('riderRemove')}</button></form>
+      </div></div>` : ''}
+    </li>`)}</ul>` : html`<p class="empty">${t('ridersNone')}</p>`}
+  </div>`;
+  return page(c, { title: t('ridersTab'), path: '/owner/riders', body });
+});
+const ridersBack = (c: C, ok: string) => c.redirect(view(c).u(`/owner/riders?ok=${ok}`), 303);
+const vehicleFrom = (f: FormData) => VEHICLES.find((x) => x === str(f, 'vehicle', 12)) ?? 'motorbike';
+owner.post('/owner/riders/add', async (c) => {
+  const f = await c.req.formData(), by = me(c).id, name = oneLine(str(f, 'name', 80)), phone = phoneNumber(str(f, 'phone', 30).trim()), pw = str(f, 'password', 201);
+  if (!(await confirmedHere(c, f))) return ridersBack(c, 'teamBadConfirm');
+  if (name.length < 2 || name.length > 50 || !phone) return ridersBack(c, 'teamBadForm');
+  if (weakPassword(pw, [name, phone.slice(4)])) return ridersBack(c, 'teamWeakPw'); // riders handle customers' details and money: 10 characters
+  const hash = await hashPassword(pw);
+  const made = await tx(async () => {
+    const u = await one<{ id: number }>("INSERT INTO users (role, name, phone, password, ref_code, created_at) VALUES ('rider', ?, ?, ?, ?, ?) ON CONFLICT (phone) DO NOTHING RETURNING id", name, phone, hash, randomId(6).toUpperCase(), Date.now());
+    if (u) await run('INSERT INTO riders (user_id, vehicle, share_bp, created_by, created_at) VALUES (?,?,?,?,?)', u.id, vehicleFrom(f), DEFAULT_SHARE_BP, by, Date.now());
+    return u;
+  });
+  if (!made) return ridersBack(c, 'teamExists');
+  await logAudit(c, 'rider.add', `user:${made.id}`, `${name} (${phone})`);
+  return ridersBack(c, 'riderAdded');
+});
+owner.post('/owner/riders/promote', async (c) => {
+  const f = await c.req.formData(), by = me(c).id, phone = phoneNumber(str(f, 'phone', 30).trim()), pw = str(f, 'password', 201);
+  if (!(await confirmedHere(c, f))) return ridersBack(c, 'teamBadConfirm');
+  if (!phone) return ridersBack(c, 'teamBadForm');
+  const target = await one<{ id: number; name: string; role: string }>('SELECT id, name, role FROM users WHERE phone = ?', phone);
+  // Only plain customers: not staff, not merchants (their shop is tied to the account).
+  if (!target || target.role !== 'customer' || (await one('SELECT 1 FROM merchants WHERE user_id = ?', target.id))) return ridersBack(c, 'teamNotCustomer');
+  if (weakPassword(pw, [target.name, phone.slice(4)])) return ridersBack(c, 'teamWeakPw');
+  const hash = await hashPassword(pw);
+  await tx(async () => {
+    await run("UPDATE users SET role = 'rider', password = ? WHERE id = ? AND role = 'customer'", hash, target.id);
+    await run('INSERT INTO riders (user_id, vehicle, share_bp, created_by, created_at) VALUES (?,?,?,?,?) ON CONFLICT (user_id) DO UPDATE SET status = \'active\'', target.id, vehicleFrom(f), DEFAULT_SHARE_BP, by, Date.now());
+  });
+  await endSessions(target.id);
+  await logAudit(c, 'rider.promote', `user:${target.id}`, target.name);
+  return ridersBack(c, 'riderAdded');
+});
+owner.post('/owner/riders/:id{\\d+}/:act{pause|activate|remove|share}', async (c) => {
+  const r = await riderById(Number(c.req.param('id'))), act = c.req.param('act'), f = await c.req.formData();
+  if (!r || r.status === 'removed') throw new HTTPException(404);
+  if (act === 'share') {
+    const pct = Number(str(f, 'percent', 6).replace(',', '.'));
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) return ridersBack(c, 'merchBadPct');
+    await run('UPDATE riders SET share_bp = ? WHERE id = ?', Math.round(pct * 100), r.id);
+  } else if (act === 'remove') {
+    // Open deliveries have to be handed to someone else first.
+    if (await one("SELECT 1 FROM orders WHERE rider_id = ? AND status = 'confirmed'", r.id)) return ridersBack(c, 'riderBusy');
+    await tx(async () => {
+      await run("UPDATE riders SET status = 'removed' WHERE id = ?", r.id);
+      await run("UPDATE users SET role = 'customer' WHERE id = ? AND role = 'rider'", r.user_id);
+    });
+    await endSessions(r.user_id);
+  } else await run('UPDATE riders SET status = ? WHERE id = ?', act === 'pause' ? 'paused' : 'active', r.id);
+  await logAudit(c, `rider.${act}`, `rider:${r.id}`, act === 'share' ? `${str(f, 'percent', 6)}%` : '');
+  return ridersBack(c, 'changed');
 });
 
 /* ---------- Team: who runs the shop, with which roles (super admins only) ---------- */

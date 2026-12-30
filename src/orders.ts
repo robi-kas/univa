@@ -11,7 +11,7 @@ import { byPids, itemOptions, settings, stockOf, type Card } from './shop.ts';
 export type Status = 'new' | 'confirmed' | 'done' | 'cancelled';
 export const CONTACTS = ['telegram', 'whatsapp'] as const;
 export type Contact = (typeof CONTACTS)[number];
-export type Order = { id: number; pid: string; ticket_code: string | null; name: string; phone: string; method: 'pickup' | 'delivery'; address: string; note: string; total: number; status: Status; held: number; hold_until: number; txn: string | null; proof: string | null; proof_at: number | null; refused: number; check_state: '' | 'waiting' | 'pending' | 'ok'; check_why: Why | ''; check_note: string; check_at: number; check_n: number; told: '' | 'telegram' | 'whatsapp' | 'email'; email: string; deliver_on: string; deliver_time: string; user_id: number | null; contact: Contact; reach: string; lang: Lang; tg_chat: number | null; tg_due: number; bank_id: number | null; provider: string; delivery_zone_id: number | null; delivery_fee: number; promo_code: string; promo_discount: number; coins_used: number; coin_discount: number; refund_amount: number; refund_ref: string; refund_note: string; refunded_at: number; refunded_by: number | null; created_at: number; updated_at: number };
+export type Order = { id: number; pid: string; ticket_code: string | null; name: string; phone: string; method: 'pickup' | 'delivery'; address: string; note: string; total: number; status: Status; held: number; hold_until: number; txn: string | null; proof: string | null; proof_at: number | null; refused: number; check_state: '' | 'waiting' | 'pending' | 'ok'; check_why: Why | ''; check_note: string; check_at: number; check_n: number; told: '' | 'telegram' | 'whatsapp' | 'email'; email: string; deliver_on: string; deliver_time: string; user_id: number | null; contact: Contact; reach: string; lang: Lang; tg_chat: number | null; tg_due: number; bank_id: number | null; provider: string; delivery_zone_id: number | null; delivery_fee: number; promo_code: string; promo_discount: number; coins_used: number; coin_discount: number; refund_amount: number; refund_ref: string; refund_note: string; refunded_at: number; refunded_by: number | null; rider_id: number | null; rider_share_bp: number; assigned_at: number; picked_at: number; delivered_at: number; created_at: number; updated_at: number };
 export type Line = { id: number; item_id: number | null; title: string; size: string; price: number; qty: number; merchant_id: number | null; commission_bp: number; ready_at: number };
 export type BagRow = BagLine & { item: Card; sizeName: string; left: number };
 
@@ -179,7 +179,10 @@ export async function moveOrder(o: Order, from: Status, to: Status, paid = false
       if (o.user_id) await run('UPDATE users SET verified_buyer = 1 WHERE id = ?', o.user_id);
     }
     if (to === 'cancelled' && was.held) await giveBack(o.id);
-    if (to === 'done') await bookSales(o.id, now); // delivered: merchants have earned their share
+    if (to === 'done') {
+      await run('UPDATE orders SET delivered_at = ? WHERE id = ? AND delivered_at = 0', now, o.id);
+      await bookSales(o.id, now); // delivered: merchants have earned their share
+    }
     return 'ok';
   });
 }

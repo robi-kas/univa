@@ -37,7 +37,7 @@ const googleAuthBtn = (c: C, v: V, next: string) => (supabaseAuthReady() && !isT
   : '');
 const googleErrKey = (code: string | undefined) => (code === 'google_staff' ? 'googleErrStaff' : code === 'google_expired' ? 'googleErrExpired' : code === 'google' ? 'googleErr' : null);
 /** Customers are never sent on to the shop tools, and staff land there. */
-const landing = (v: V, who: Pick<User, 'role'>, next: string) => (who.role === 'staff' ? next || v.u('/owner') : next && !/^(\/am)?\/owner\b/i.test(next) ? next : v.u('/account'));
+const landing = (v: V, who: Pick<User, 'role'>, next: string) => (who.role === 'staff' ? next || v.u('/owner') : next && !/^(\/am)?\/owner\b/i.test(next) ? next : v.u(who.role === 'rider' ? '/rider' : '/account'));
 
 function authShell(v: V, opts: { eyebrow: string; title: string; subtitle: string; body: unknown }) {
   const { t, u } = v;
@@ -228,7 +228,8 @@ account.get('/auth/google/callback', async (c) => {
   );
   if (existing) {
     // Never let OAuth bypass staff password security.
-    if (existing.role === 'staff') return c.redirect(`${v.u('/sign-in')}?err=google_staff`, 303);
+    // Staff and riders change orders and money: they sign in with their password, never through Google.
+    if (existing.role === 'staff' || existing.role === 'rider') return c.redirect(`${v.u('/sign-in')}?err=google_staff`, 303);
     if (existing.status !== 'active') return c.redirect(`${v.u('/sign-in')}?err=google`, 303);
     if (!existing.email_verified_at) await run('UPDATE users SET email_verified_at = ? WHERE id = ?', Date.now(), existing.id);
     await signIn(c, existing.id);

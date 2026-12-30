@@ -1,0 +1,53 @@
+/** Riders: freelancers who deliver orders. The delivery team adds them and assigns orders; riders mark pick-up and delivery. */
+import { config } from './config.ts';
+import { all, one, run, tx } from './db.ts';
+import { t, type Lang } from './i18n.ts';
+import { escTg, readLink, sendTgHtml } from './notify.ts';
+
+export const VEHICLES = ['motorbike', 'bicycle', 'car', 'foot'] as const;
+export type Vehicle = (typeof VEHICLES)[number];
+export type Rider = { id: number; user_id: number; vehicle: Vehicle; status: 'active' | 'paused' | 'removed'; share_bp: number; note: string; created_by: number | null; created_at: number };
+export type RiderRow = Rider & { name: string; phone: string; tg_chat: number | null; load: number; done_today: number; last_delivered: number };
+/** The default share of the delivery fee a rider earns (8000 = 80%). */
+export const DEFAULT_SHARE_BP = 8000;
+
+export const riderOf = (userId: number) => one<Rider>('SELECT * FROM riders WHERE user_id = ?', userId);
+export const riderById = (id: number) => one<Rider>('SELECT * FROM riders WHERE id = ?', id);
+const dayStart = () => { const d = new Date(Date.now() + 3 * 3_600_000); d.setUTCHours(0, 0, 0, 0); return d.getTime() - 3 * 3_600_000; };
+export const riderBoard = () => all<RiderRow>(
+  `SELECT r.*, u.name, u.phone, u.tg_chat,
+    (SELECT count(*) FROM orders o WHERE o.rider_id = r.id AND o.status = 'confirmed')::int AS load,
+    (SELECT count(*) FROM orders o WHERE o.rider_id = r.id AND o.delivered_at >= ?)::int AS done_today,
+    (SELECT COALESCE(MAX(o.delivered_at), 0) FROM orders o WHERE o.rider_id = r.id)::bigint AS last_delivered
+   FROM riders r JOIN users u ON u.id = r.user_id WHERE r.status <> 'removed' ORDER BY r.status, u.name`, dayStart());
+
+/**
+ * Who should take the next order: an active rider with the fewest open deliveries; on a tie, the one waiting longest since
+ * their last delivery, so work is spread fairly. Distance to the pickup joins this score once riders share their location.
+ */
+export const suggestRider = (rows: RiderRow[]) => rows.filter((r) => r.status === 'active').sort((a, b) => a.load - b.load || a.last_delivered - b.last_delivered)[0];
+
+/** Give a paid, not yet picked-up order to an active rider. Their share is copied onto the order now. */
+export async function assignRider(orderId: number, riderId: number): Promise<'ok' | 'stale' | 'rider'> {
+  return tx(async () => {
+    const r = await one<{ share_bp: number }>("SELECT share_bp FROM riders WHERE id = ? AND status = 'active' FOR UPDATE", riderId);
+    if (!r) return 'rider';
+    const now = Date.now();
+    const ok = (await run("UPDATE orders SET rider_id = ?, rider_share_bp = ?, assigned_at = ?, updated_at = ? WHERE id = ? AND status = 'confirmed' AND picked_at = 0", riderId, r.share_bp, now, now, orderId)).changes > 0;
+    return ok ? 'ok' : 'stale';
+  });
+}
+export const unassignRider = async (orderId: number) =>
+  (await run("UPDATE orders SET rider_id = NULL, rider_share_bp = 0, assigned_at = 0, updated_at = ? WHERE id = ? AND status = 'confirmed' AND picked_at = 0", Date.now(), orderId)).changes > 0;
+
+/** Tell the rider on Telegram, if they connected it. Best effort: the rider page always shows the same list. */
+export async function tellRider(orderId: number, lang: Lang = 'en') {
+  const link = readLink();
+  if (!link) return;
+  const o = await one<{ id: number; address: string; deliver_on: string; tg_chat: number | null; n: number }>(
+    `SELECT o.id, o.address, o.deliver_on, u.tg_chat, (SELECT COALESCE(SUM(qty), 0) FROM order_lines l WHERE l.order_id = o.id)::int AS n
+     FROM orders o JOIN riders r ON r.id = o.rider_id JOIN users u ON u.id = r.user_id WHERE o.id = ?`, orderId);
+  if (!o?.tg_chat) return;
+  const text = `🛵 <b>${escTg(t(lang, 'rdTgNew', { n: o.id }))}</b>\n<blockquote>${escTg(o.address)}${o.deliver_on ? `\n${escTg(t(lang, 'toDay'))}: ${escTg(o.deliver_on)}` : ''}\n${escTg(t(lang, 'rdTgItems', { n: o.n }))}</blockquote>`;
+  await sendTgHtml(link.token, o.tg_chat, text, { reply_markup: { inline_keyboard: [[{ text: t(lang, 'rdTgOpen'), url: `${config.origin}/rider` }]] } }).catch(() => {});
+}

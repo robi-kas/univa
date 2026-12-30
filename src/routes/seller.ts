@@ -14,6 +14,7 @@ import { dropFiles, photosOf } from '../photos.ts';
 import { MIN, limit } from '../security.ts';
 import { anyItem, itemsOfMerchant, oneLine, sizesOf, slugOf, stockOf, str, type Item } from '../shop.ts';
 import { field, icon, localPhone, page, view } from '../views/layout.ts';
+import { portalNav, type PortalItem } from '../views/portal.ts';
 import { itemForm, saveItem, type ItemMode } from './owner.ts';
 
 export const seller = new Hono<Env>();
@@ -24,59 +25,13 @@ seller.use('/seller/*', async (c, next) => {
   return next();
 });
 
-const initials = (s: string) => (s || 'S').trim().split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 2).toUpperCase();
 
-/** The portal's frame: the same rail, top bar and dock as the shop admin, with the merchant's three pages. */
+/** The portal's frame (shared with the rider portal): the merchant's pages once approved, otherwise just the status page. */
 function nav(c: C, on: string, m?: Merchant) {
-  const { t, u } = view(c), who = me(c);
-  const items = m?.status === 'approved'
+  const items: PortalItem[] = m?.status === 'approved'
     ? [{ p: '/seller', k: 'dashTab', ico: 'dashboard' }, { p: '/seller/orders', k: 'sellerOrders', ico: 'box' }, { p: '/seller/items', k: 'sellerProducts', ico: 'shirt' }, { p: '/seller/earnings', k: 'sellerEarnings', ico: 'card' }, { p: '/seller/profile', k: 'sellerProfile', ico: 'store' }]
     : [{ p: '/seller', k: 'sellerHome', ico: 'store' }];
-  const active = items.find((x) => x.p === on);
-  return html`<div class="cb-mesh" aria-hidden="true"><i></i><i></i><i></i></div>
-  <div class="adm-mobile-bar">
-    <button type="button" class="adm-burger" aria-label="${t('adminToggleSide')}" data-adm-open>${icon('menu')}</button>
-    <a class="adm-mobile-title" href="${u(on)}">${active ? t(active.k as Key) : t('sellerHome')}</a>
-    <span class="adm-mobile-spacer"></span>
-  </div>
-  <header class="adm-topbar" aria-label="${t('sellerHome')}">
-    <div class="adm-topbar-l">
-      <button type="button" class="adm-top-icon" aria-label="${t('adminToggleSide')}" data-adm-collapse>${icon('panelLeft')}</button>
-      <span class="adm-top-sep" aria-hidden="true"></span>
-      <nav class="adm-crumb" aria-label="Breadcrumb"><a href="${u('/seller')}">${m?.shop_name ?? t('sellerHome')}</a><span class="adm-crumb-slash" aria-hidden="true">/</span><span aria-current="page">${active ? t(active.k as Key) : t('sellerHome')}</span></nav>
-    </div>
-    <div class="adm-topbar-r">
-      <a class="adm-top-store" href="${u('/')}" target="_blank" rel="noopener noreferrer">${icon('store')}<span>${t('sellerViewShop')}</span></a>
-      <button type="button" class="adm-top-icon" data-theme-toggle aria-label="${t('themeLabel')}"><span class="ico-moon">${icon('moon')}</span><span class="ico-sun">${icon('sun')}</span></button>
-      <a class="adm-top-user" href="${u('/account')}" title="${who.name}">${who.avatar ? html`<img src="/avatar/${who.avatar}" width="26" height="26" alt="">` : html`<span class="adm-top-av">${initials(who.name)}</span>`}</a>
-    </div>
-  </header>
-  <div class="adm-backdrop" data-adm-close></div>
-  <aside class="adm-side" aria-label="${t('sellerHome')}" data-adm-side>
-    <div class="adm-side-head">
-      <a class="adm-brand" href="${u('/seller')}"><span class="adm-brand-mark"><img src="/icon-192.png" width="28" height="28" alt=""></span><span class="adm-brand-txt"><b>UNIVA</b><small>${t('sellerHome')}</small></span></a>
-      <button type="button" class="adm-close-btn" aria-label="${t('adminToggleSide')}" data-adm-close>${icon('x')}</button>
-    </div>
-    <nav class="adm-nav"><div class="adm-group">
-      <span class="adm-grp-lbl">${m?.shop_name ?? t('sellerHome')}</span>
-      ${items.map((it) => html`<a class="adm-link${it.p === on ? ' on' : ''}" href="${u(it.p)}" data-tip="${t(it.k as Key)}" aria-label="${t(it.k as Key)}"${it.p === on ? html` aria-current="page"` : ''}><span class="adm-ico">${icon(it.ico)}</span><span class="adm-lbl">${t(it.k as Key)}</span></a>`)}
-      <a class="adm-link" href="${u('/account')}" data-tip="${t('account')}" aria-label="${t('account')}"><span class="adm-ico">${icon('user')}</span><span class="adm-lbl">${t('account')}</span></a>
-    </div></nav>
-    <div class="adm-foot">
-      <a class="adm-user" href="${u('/account')}">${who.avatar ? html`<img class="adm-av-img" src="/avatar/${who.avatar}" width="36" height="36" alt="">` : html`<span class="adm-av">${initials(who.name)}</span>`}<span class="adm-user-txt"><b>${who.name}</b><small>${t('sellerRole')}</small></span></a>
-      <div class="adm-foot-acts">
-        <button type="button" class="adm-theme-btn" data-theme-toggle aria-label="${t('themeLabel')}"><span class="ico-moon">${icon('moon')}</span><span class="ico-sun">${icon('sun')}</span></button>
-        <form method="post" action="${u('/sign-out')}"><button type="submit" class="adm-signout" title="${t('signOut')}" aria-label="${t('signOut')}">${icon('logout')}</button></form>
-      </div>
-    </div>
-  </aside>
-  ${items.length > 1 ? html`<nav class="cb-tabs" aria-label="${t('sellerHome')}" data-cb-tabs><div class="cb-tabs-track">${items.map((it) => html`<a class="cb-tab${it.p === on ? ' on' : ''}" href="${u(it.p)}"${it.p === on ? html` aria-current="page"` : ''}>${t(it.k as Key)}</a>`)}<span class="cb-tab-ink" aria-hidden="true"></span></div></nav>` : ''}
-  <nav class="cb-dock" aria-label="${t('sellerHome')}">
-    ${items.map((it) => html`<a class="cb-dock-btn${it.p === on ? ' on' : ''}" href="${u(it.p)}" aria-label="${t(it.k as Key)}"${it.p === on ? html` aria-current="page"` : ''}>${icon(it.ico)}</a>`)}
-    <span class="cb-dock-sep" aria-hidden="true"></span>
-    <button type="button" class="cb-dock-btn" data-adm-open aria-label="${t('cbOpenMenu')}">${icon('menu')}</button>
-    <button type="button" class="cb-dock-btn" data-theme-toggle aria-label="${t('themeLabel')}"><span class="ico-moon">${icon('moon')}</span><span class="ico-sun">${icon('sun')}</span></button>
-  </nav>`;
+  return portalNav(c, { on, items, home: '/seller', title: 'sellerHome', group: m?.shop_name, role: 'sellerRole' });
 }
 
 /** The merchant behind this request, only when approved: everything that touches products needs that. */

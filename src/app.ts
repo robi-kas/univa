@@ -15,6 +15,7 @@ import { readAvatar, readPhoto } from './photos.ts';
 import { account } from './routes/account.ts';
 import { owner } from './routes/owner.ts';
 import { seller } from './routes/seller.ts';
+import { rider } from './routes/rider.ts';
 import { files, pub } from './routes/public.ts';
 import { rewards } from './routes/rewards.ts';
 import { headers, originCheck } from './security.ts';
@@ -106,7 +107,7 @@ app.use(async (c, next) => {
 app.use((c, next) => ((c.get('user') && /^(?:\/am)?\/owner\/(?:items\/\w+|brand(?:\/[\w-]+)*|ads(?:\/[\w-]+)*|categories(?:\/[\w-]+)*)$/.test(c.req.path)) || (c.get('account') && /^(?:\/am)?\/seller\/items\/\w+$/.test(c.req.path)) ? large : /^(?:\/am)?\/order\/\w{22}\/proof$/.test(c.req.path) ? shot : /^(?:\/am)?\/account\/avatar$/.test(c.req.path) ? avatarLimit : small)(c, next));
 
 const site = new Hono<Env>();
-for (const r of [account, owner, seller, rewards, pub]) site.route('/', r);
+for (const r of [account, owner, seller, rider, rewards, pub]) site.route('/', r);
 app.route('/am', site);
 app.route('/', site);
 // "/am/" and "/shop/shoes/" have one address each.

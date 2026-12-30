@@ -844,6 +844,8 @@ const payBox = async (c: C, o: Order, e: Record<string, string>, txn: string) =>
 };
 /** The address of this page is the secret. It shows no phone number and no delivery address. */
 async function orderPage(c: C, o: Order, e: Record<string, string> = {}, txn = '') {
+  // Who brings it: the rider's first name once assigned, and their phone only while they are on the way.
+  const rd = o.rider_id && o.status === 'confirmed' ? await one<{ name: string; phone: string }>('SELECT u.name, u.phone FROM riders r JOIN users u ON u.id = r.user_id WHERE r.id = ?', o.rider_id) : undefined;
   const v = view(c), { t, u } = v, shop = await settings(), bot = readLink()?.bot, who = c.get('account'), mine = who !== null && who.id === o.user_id, st = t(stateKey(o)), open = o.status === 'new' || o.status === 'confirmed', due = o.status === 'new' && !o.proof_at;
   const code = mine && who.contact === 'telegram' && who.tg_chat === null ? await tgKey(who) : o.pid;
   const [lines, review] = await Promise.all([
@@ -899,6 +901,7 @@ ${o.contact === 'telegram' && open ? (o.tg_chat !== null ? html`<p class="notice
     ${o.proof_at ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('ordProofSent')} · ${pInfo.name}</b><small>${ago(v.lang, o.proof_at)}${o.txn ? html` · <span class="code">${maskRef(o.txn)}</span>` : ''}</small></div></li>` : html`<li><span class="ot-dot"></span><div><b>${t('os_unpaid')}</b><small>${t('heldFor', { n: Math.max(0, Math.ceil((o.hold_until - Date.now()) / MIN)) })}</small></div></li>`}
     ${o.check_state === 'ok' ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('ordVerified')} · ${pInfo.name}</b><small>${t('checkOk', { bank: pInfo.name })}</small></div></li>` : o.status === 'confirmed' || o.status === 'done' ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('os_confirmed')}</b><small>${ago(v.lang, o.updated_at || o.created_at)}</small></div></li>` : ''}
     ${o.deliver_on ? html`<li class="is-done"><span class="ot-dot">${icon('box')}</span><div><b>${t('ordDelivered')}</b><small>${dayText(v.lang, o.deliver_on)}${o.deliver_time ? `, ${o.deliver_time}` : ''}</small></div></li>` : ''}
+    ${rd ? html`<li class="is-done"><span class="ot-dot">${icon('pin')}</span><div><b>${t(o.picked_at ? 'ordOnTheWay' : 'ordRiderAssigned', { n: rd.name.split(/\s+/)[0] ?? '' })}</b><small>${o.picked_at ? html`${ago(v.lang, o.picked_at)} · <a href="tel:${rd.phone}">${localPhone(rd.phone)}</a>` : ago(v.lang, o.assigned_at)}</small></div></li>` : ''}
     ${o.status === 'done' ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('os_done')}</b><small>${ago(v.lang, o.updated_at || o.created_at)}</small></div></li>` : ''}
     ${o.status === 'cancelled' ? html`<li class="is-bad"><span class="ot-dot">${icon('x')}</span><div><b>${t('os_cancelled')}</b><small>${ago(v.lang, o.updated_at || o.created_at)}</small></div></li>` : ''}
   </ol>

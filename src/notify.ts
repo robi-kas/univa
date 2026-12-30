@@ -43,7 +43,7 @@ export async function telegram<T>(token: string, method: string, body: object = 
   throw new TelegramError(`Telegram said ${r.status}: ${String(j.description ?? '').slice(0, 120)}`, j.parameters?.retry_after ?? (r.status === 409 ? 10 : r.status < 500 ? 600 : 30), r.status);
 }
 
-const escTg = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+export const escTg = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 /** Owner's Telegram Premium custom emoji IDs (shared by message <tg-emoji> tags and button icon_custom_emoji_id). */
 export const TG_EMOJI_ID = {
   bag: '5377660214096974712',

@@ -97,6 +97,10 @@ const RULES: Rule[] = [
   R('POST', `/owner/merchants/${ID}/(approve|reject|suspend|reinstate|commission)`, ['merchants.manage']),
   R('GET', '/owner/payouts', ['payouts.view']),
   R('POST', `/owner/payouts/${ID}`, ['payouts.manage']),
+  R('GET', '/owner/dispatch', ['delivery.view']),
+  R('POST', `/owner/dispatch/${PID}/(assign|unassign)`, ['delivery.edit']),
+  R('GET', '/owner/riders', ['delivery.view']),
+  R('POST', `/owner/riders(/add|/promote|/${ID}/(pause|activate|remove|share))`, ['delivery.edit']),
   R('GET', '/owner/team', ['team.manage']),
   R('POST', `/owner/team(/add|/promote|/${ID}/(roles|remove))`, ['team.manage']),
   R('GET', '/owner/audit', ['audit.view']),
@@ -121,7 +125,7 @@ export function allowed(c: C, method: string, path: string): boolean {
 export const canOpen = (c: C, path: string) => allowed(c, 'GET', path);
 
 /** Pages people land on first, in order; the first one they may open wins. */
-const LANDINGS = ['/owner/dashboard', '/owner', '/owner/items', '/owner/merchants', '/owner/rewards', '/owner/brand', '/owner/users', '/owner/team'];
+const LANDINGS = ['/owner/dashboard', '/owner', '/owner/dispatch', '/owner/items', '/owner/merchants', '/owner/rewards', '/owner/brand', '/owner/users', '/owner/team'];
 export const landingFor = (c: C) => LANDINGS.find((p) => canOpen(c, p));
 
 /** Runs after needUser on every /owner route. Anything not allowed looks like a page that does not exist. */
