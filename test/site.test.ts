@@ -38,8 +38,8 @@ async function staff(phone: string) {
 const photo = () => sharp({ create: { width: 300, height: 200, channels: 3, background: '#a33' } }).withExif({ IFD0: { Copyright: 'SECRETMARK' }, IFD3: { GPSLatitude: '9/1 1/1 0/1' } }).jpeg().toBuffer();
 const blob = async () => new Blob([new Uint8Array(await photo())]);
 const draft = { category: 'shoes', title: 'Blue canvas shoes', description: 'Worn twice.', price: '900', condition: 'used', s0: '2', s3: '1' };
-async function add(over: Record<string, string> = {}) {
-  const r = await post('/owner/items/new', { cookie: boss, multipart: true, body: { ...draft, ...over, photos: await blob() } });
+async function add(over: Record<string, string> = {}, cookie = boss) {
+  const r = await post('/owner/items/new', { cookie, multipart: true, body: { ...draft, ...over, photos: await blob() } });
   assert.equal(r.loc, '/owner/items?ok=changed', r.text.slice(0, 500));
   return (await row('SELECT * FROM items ORDER BY id DESC LIMIT 1')) as { id: number; pid: string; title: string };
 }
@@ -54,7 +54,7 @@ async function buyer(over: Record<string, string> = {}) {
 }
 const order = async (bag: string, total: number, over: Record<string, string> = {}, ip?: string, who?: string) => {
   buyerCookie = who ?? (await buyer(over));
-  return post('/order', { cookie: `${buyerCookie}; bag=${bag}`, ip, body: { method: 'pickup', address: '', note: '', key: randomId(22), total: String(total), ...over } });
+  return post('/order', { cookie: `${buyerCookie}; bag=${bag}`, ip, body: { method: 'delivery', region: 'sidama', city: 'hawassa', address: 'Piassa, near the church', note: '', key: randomId(22), total: String(total), ...over } });
 };
 const move = (pid: string, from: string, to: string, cookie = boss) => post(`/owner/orders/${pid}`, { cookie, body: { from, to } });
 const lastOrder = async () => (await row('SELECT * FROM orders ORDER BY id DESC LIMIT 1')) as Row & { pid: string };
@@ -98,7 +98,7 @@ before(async () => {
   server = spawn(process.execPath, ['src/server.ts'], { env: { ...process.env, DATABASE_URL: spare.url, PORT: String(PORT), TELEGRAM_API: 'http://127.0.0.1:4698', TELEBIRR_API: 'http://127.0.0.1:4697', WHATSAPP_API: 'http://127.0.0.1:4696', TELEBIRR_GAP: '1', MAIL_PLAIN: '1', NOTIFY_EVERY: '200', DATA_DIR: dir, TRUST_PROXY: '1', NODE_ENV: 'test', SITE_ORIGIN: ORIGIN }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((r) => server.stdout!.once('data', r));
   boss = await staff('0911999999');
-  assert.match((await order(`${(await add()).pid}.0.1`, 900)).text, /has to add its telebirr number/, 'no number, no order');
+  assert.match((await order(`${(await add()).pid}.0.1`, 900)).text, /has to add a payment account/, 'no number, no order');
   assert.equal((await row('SELECT count(*) AS n FROM orders')).n, 0);
   assert.equal((await money('0911333333')).status, 303);
 });
@@ -109,9 +109,11 @@ test('security headers are on every kind of answer', async () => {
     const { headers: h } = await get(p);
     const csp = h.get('content-security-policy') ?? '';
     assert.match(csp, /default-src 'none'/, p);
-    assert.doesNotMatch(csp, /unsafe|\*/, p);
+    // The only wildcard allowed is the Telegram Mini App host in frame-ancestors (see src/security.ts).
+    assert.doesNotMatch(csp.replace('https://*.telegram.org', ''), /unsafe|\*/, p);
+    assert.match(csp, /frame-ancestors 'self' https:\/\/web\.telegram\.org https:\/\/\*\.telegram\.org/, p);
     assert.equal(h.get('x-content-type-options'), 'nosniff', p);
-    assert.equal(h.get('x-frame-options'), 'DENY', p);
+    assert.equal(h.get('x-frame-options'), null, p); // left out on purpose: frame-ancestors lets Telegram embed the Mini App
   }
 });
 test('pages have no inline script or style that the policy would block', async () => {
@@ -224,7 +226,8 @@ test('prices and stock come from the shop, not from the customer', async () => {
 });
 test('orders: bad details refused, the same form twice is one order, three waiting per account', async () => {
   const i = await add({ s0: '20' }), bag = `${i.pid}.0.1`, key = randomId(22);
-  for (const over of [{ method: 'drone' }, { method: 'delivery', address: '' }, { method: 'delivery', address: 'x'.repeat(201) }, { key: 'short' }] as Record<string, string>[]) assert.equal((await order(bag, 900, over)).status, 400, JSON.stringify(over));
+  // Checkout is delivery-only now, so a made-up method is simply ignored rather than refused.
+  for (const over of [{ method: 'delivery', address: '' }, { method: 'delivery', address: 'abc' }, { key: 'short' }] as Record<string, string>[]) assert.equal((await order(bag, 900, over)).status, 400, JSON.stringify(over));
   const who = await buyer(), twice = await Promise.all([1, 2].map(() => order(bag, 900, { key }, undefined, who)));
   assert.deepEqual([...new Set(twice.map((r) => r.loc))], [`/order/${key}`]);
   assert.equal((await row('SELECT count(*) AS n FROM orders WHERE pid = ?', key)).n, 1);
@@ -336,7 +339,7 @@ test('paying first: pieces are held, let go when the hour is over, and can be he
 });
 test('payment proof: private, checked, sent once, and stock is right to the end', async () => {
   const i = await add(), a = await paying(i.pid, 2), before = proofs().length;
-  for (const x of ['', 'short', "A'; DROP TABLE orders", 'A'.repeat(21)]) assert.equal((await prove(a, x)).status, 400, x);
+  for (const x of ['', 'short', "A'; DROP TABLE orders", 'A'.repeat(81)]) assert.equal((await prove(a, x)).status, 400, x);
   assert.equal((await prove(a, 'CHQ0FJ403X', null)).status, 400);
   for (const b of ['<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', '\xff\xd8\xff']) assert.equal((await prove(a, 'CHQ0FJ403X', new Blob([b], { type: 'image/png' }))).status, 400);
   assert.equal((await prove(a, 'CHQ0FJ403X', new Blob([new Uint8Array(9 * 1024 * 1024)]))).status, 413);
@@ -388,7 +391,7 @@ test('customer messages on Telegram: only to the chat that opened the link, once
   const n = to(50).length; await move(a, 'new', 'confirmed'); await until(() => to(50).length > n); await new Promise((r) => setTimeout(r, 600));
   assert.equal(to(50).length, n + 1); assert.match(to(50).at(-1)!, /Confirmed/);
   for (const x of told) for (const s of ['Private Person', '915123457', 'quiet note']) assert.ok(!x.body.includes(s), s);
-  assert.ok(to(50).at(-1)!.includes('Delivery to: Hidden Road 9')); assert.ok(!to(50).slice(0, -1).some((x) => x.includes('Hidden Road')), 'the address only once it is confirmed'); assert.ok(!to(7).some((x) => x.includes('Hidden Road')), 'not to the shop chat');
+  assert.ok(to(50).at(-1)!.includes('Delivery to') && to(50).at(-1)!.includes('Hidden Road 9')); assert.ok(!to(50).slice(0, -1).some((x) => x.includes('Hidden Road')), 'the address only once it is confirmed'); assert.ok(!to(7).some((x) => x.includes('Hidden Road')), 'not to the shop chat');
   rmSync(`${dir}/telegram.json`);
 });
 test('the ready-written WhatsApp message goes to the customer of that order', async () => {
@@ -397,7 +400,7 @@ test('the ready-written WhatsApp message goes to the customer of that order', as
   const href = (await get('/owner?status=confirmed', { cookie: boss })).text.match(/https:\/\/wa\.me\/251915777888\?text=([^"]+)"/);
   assert.ok(href && decodeURIComponent(href[1]!).includes('Wa & shoes') && decodeURIComponent(href[1]!).includes(a));
   for (const p of ['/', '/about', '/ordering', '/faq', '/terms', '/privacy', '/bag']) for (const l of ['', '/am']) assert.equal((await get(l + p === '/am/' ? '/am' : l + p, { cookie: `${buyerCookie}; bag=${i.pid}.3.1` })).status, 200);
-  assert.ok((await get('/bag', { cookie: buyerCookie })).text.includes(`/order/${a}`)); assert.match((await get('/ordering')).text, /Pay with telebirr/);
+  assert.ok((await get('/bag', { cookie: buyerCookie })).text.includes(`/order/${a}`)); assert.match((await get('/ordering')).text, /Pay with your bank or wallet/);
   const t = await paying(i.pid, 1, { reach: 'Selam_T' }); await prove(t, 'TGTG123456');
   assert.ok((await get('/owner', { cookie: boss })).text.includes('https://t.me/Selam_T?text='));
 });
@@ -423,7 +426,7 @@ test('anything telebirr does not fully confirm stays pending, with the reason fo
     const o = (await by(a)); assert.deepEqual([o.status, o.check_state, o.check_why, o.held], ['new', 'pending', why, 1], txn);
     const seen = await get(`/order/${a}`); assert.match(seen.text, /<h1>Payment pending<\/h1>/, txn);
     if (why !== 'notfound') assert.doesNotMatch(seen.text, says, txn);
-    const own = (await get('/owner', { cookie: boss })).text; assert.match(own, /Pending payments \(\d+\)/); assert.match(own, says, txn); assert.ok(own.includes(txn), 'the pending list opens first');
+    const own = (await get('/owner', { cookie: boss })).text; assert.match(own, /Pending payments <span class="ord-tab-n">\d+<\/span>/); assert.match(own, says, txn); assert.ok(own.includes(txn), 'the pending list opens first');
     assert.equal(Number(o.check_at) > 0, ['notfound', 'unreachable', 'unreadable', 'status'].includes(why), `${why}: asked again by itself only if that can help`);
   }
 });
@@ -440,13 +443,15 @@ test('one payment never pays for two orders, not at once, not later, not after t
 });
 test('a pending payment is asked about again, and the customer can correct a wrong number', async () => {
   const i = await add({ s0: '9' }), a = await paying(i.pid); await prove(a, 'LATER00001'); assert.equal((await by(a)).check_why, 'notfound');
-  papers.set('LATER00001', {}); await run('UPDATE orders SET check_at = 1 WHERE pid = ?', a); await until(async () => (await by(a)).status === 'confirmed');
+  // Failed lookups are cached for 60 s to spare the banks (src/banks.ts); a real re-check comes minutes later, so skip the wait here.
+  papers.set('LATER00001', {}); await run('DELETE FROM receipt_cache WHERE ref = ?', 'LATER00001'); await run('UPDATE orders SET check_at = 1 WHERE pid = ?', a); await until(async () => (await by(a)).status === 'confirmed');
   const b = await paying(i.pid); await prove(b, 'TYPO000001'); papers.set('RIGHT00001', {});
-  assert.match((await get(`/order/${b}`)).text, /Check this number/); assert.equal((await post(`/order/${b}/txn`, { body: { txn: '<b>' } })).status, 400);
+  assert.match((await get(`/order/${b}`)).text, /Check this reference/); assert.equal((await post(`/order/${b}/txn`, { body: { txn: '<b>' } })).status, 400);
   await post(`/order/${b}/txn`, { body: { txn: 'right00001' } }); assert.deepEqual([(await by(b)).status, (await by(b)).txn], ['confirmed', 'RIGHT00001']);
   await post(`/order/${b}/txn`, { body: { txn: 'TYPO000002' } }); assert.equal((await by(b)).txn, 'RIGHT00001', 'nothing to correct any more');
   const c = await paying(i.pid); papers.set('LOW0000001', { birr: '1' }); await prove(c, 'LOW0000001'); await post(`/order/${c}/txn`, { body: { txn: 'RIGHT00002' } }); assert.equal((await by(c)).txn, 'LOW0000001', 'only an unknown number can be changed');
-  papers.set('LOW0000001', {}); const other = await post(`/owner/orders/${c}/check`); assert.ok(other.loc.includes('sign-in') || other.status >= 400); assert.equal((await by(c)).status, 'new', 'customers cannot use the shop button');
+  // Found receipts are cached for good (a real receipt never changes); this test rewrites one, so drop the cached copy.
+  papers.set('LOW0000001', {}); await run('DELETE FROM receipt_cache WHERE ref = ?', 'LOW0000001'); const other = await post(`/owner/orders/${c}/check`); assert.ok(other.loc.includes('sign-in') || other.status >= 400); assert.equal((await by(c)).status, 'new', 'customers cannot use the shop button');
   assert.match((await post(`/owner/orders/${c}/check`, { cookie: boss })).loc, /status=confirmed/); assert.equal((await by(c)).status, 'confirmed');
 });
 test('a good payment for a piece that is gone is pending, not confirmed', async () => {
@@ -462,7 +467,7 @@ test('the shop and the customer are told by themselves, on Telegram and on Whats
   await until(() => wrote.length && shop().some((x) => x.includes('NEWS000001'))); await new Promise((r) => setTimeout(r, 600));
   assert.equal(wrote.length, 1, 'written once'); const m = wrote[0]!; assert.deepEqual([m.url, m.auth, m.body.to, m.body.template.name], ['/1234567/messages', `Bearer ${'W'.repeat(60)}`, '251915777999', 'medeb_order']);
   const v = m.body.template.components[0]!.parameters.map((x) => x.text); assert.equal(v[1], 'Confirmed'); assert.ok(v[2]!.includes('News shoes') && v[5]!.endsWith(`/order/${a}`)); assert.ok(v.every((x) => !/[\n\t]/.test(x)));
-  assert.match(shop().at(-1)!, /PAID, order/); assert.equal((await by(a)).told, 'whatsapp'); assert.match((await get('/owner?status=confirmed', { cookie: boss })).text, /Sent automatically on WhatsApp/);
+  assert.match(shop().at(-1)!, /PAID · Order/); assert.equal((await by(a)).told, 'whatsapp'); assert.match((await get('/owner?status=confirmed', { cookie: boss })).text, /Sent automatically on WhatsApp/);
   const b = await paying(i.pid, 1, { contact: 'whatsapp', reach: '0915777998' }); papers.set('NEWS000002', { birr: '5' }); await prove(b, 'NEWS000002');
   await until(() => shop().some((x) => x.includes('NEWS000002') && x.includes('PENDING') && x.includes('paid less')) && wrote.length === 2); assert.equal(wrote[1]!.body.template.components[0]!.parameters[1]!.text, 'Payment pending');
   // Somebody without WhatsApp: the shop gets the button to write by hand, and others still get theirs.
@@ -478,7 +483,7 @@ test('email: the order, the address and the day reach a customer whose chat does
   const i = await add({ title: 'Mail & <b>shoes', s0: '9' }), a = await paying(i.pid, 1, { email: 'selam@example.com', method: 'delivery', address: 'Bole <i>Edna Mall', name: 'Private Person' });
   papers.set('MAIL000001', {}); await prove(a, 'MAIL000001'); await until(() => mails.length === 1); const [text, page] = body(mails[0]!), day = new Date(Date.now() + 2 * 86_400_000 + 3 * 3_600_000).toISOString().slice(0, 10);
   assert.equal(mails[0]!.to, 'selam@example.com'); assert.match(mails[0]!.data, /Subject: UNIVA, Order \d+: Confirmed/); assert.equal((await by(a)).deliver_on, day); assert.equal((await by(a)).told, 'email');
-  assert.ok(text!.includes('Delivery to: Bole <i>Edna Mall') && text!.includes('Delivery day: ') && text!.includes(String(Number(day.slice(8)))) && text!.includes(`/order/${a}`)); assert.ok(page!.includes('Mail &amp; &lt;b&gt;shoes') && page!.includes('Bole &lt;i&gt;Edna') && !page!.includes('<i>'));
+  assert.ok(text!.includes('Delivery to: ') && text!.includes('Bole <i>Edna Mall') && text!.includes('Delivery day: ') && text!.includes(String(Number(day.slice(8)))) && text!.includes(`/order/${a}`)); assert.ok(page!.includes('Mail &amp; &lt;b&gt;shoes') && page!.includes('Bole &lt;i&gt;Edna') && !page!.includes('<i>'));
   // A new day is told again; the same day twice is not.
   const set = (on: string, time = '', cookie = boss) => post(`/owner/orders/${a}/delivery`, { cookie, body: { on, time } }), later = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
   assert.notEqual((await set(later, '', '')).loc.includes('changed'), true); assert.equal((await by(a)).deliver_on, day);
@@ -488,7 +493,7 @@ test('email: the order, the address and the day reach a customer whose chat does
   assert.match((await get('/owner?status=confirmed', { cookie: boss })).text, /Sent automatically by email/); assert.ok(!(await get('/owner/settings', { cookie: boss })).text.includes('PPPP'));
   // Not confirmed: what was typed as an address is not repeated. Pickup: the shop's address and hours.
   const b = await paying(i.pid, 1, { email: 'b@example.com', method: 'delivery', address: 'Visit evil.example now' }); await prove(b, 'NOSUCH0001'); await until(() => mails.length === 3); assert.ok(!body(mails[2]!).join().includes('evil.example')); assert.match(mails[2]!.data, /Payment pending/);
-  const c = await paying(i.pid, 1, { email: 'c@example.com' }); papers.set('MAIL000003', {}); await prove(c, 'MAIL000003'); await until(() => mails.length === 4); assert.ok(body(mails[3]!)[0]!.includes('Pick up at: Bole, Test Building') && body(mails[3]!)[0]!.includes('9 to 6'));
+  const c = await paying(i.pid, 1, { email: 'c@example.com' }); papers.set('MAIL000003', {}); await prove(c, 'MAIL000003'); await until(() => mails.length === 4); assert.ok(body(mails[3]!)[0]!.includes('Delivery to: ') && body(mails[3]!)[0]!.includes('Piassa, near the church')); // delivery-only: no pickup address any more
 });
 test('email takes over when WhatsApp or Telegram refuses, and not when the chat works', async () => {
   mailOn(); const n = mails.length, i = await add({ s0: '9' });
@@ -520,13 +525,13 @@ test('signing up: checked, never staff, one account per phone, then the place fo
   const n = async () => (await row('SELECT count(*) AS n FROM users')).n, before = await n();
   for (const over of [{ name: 'x' }, { phone: '+14155550100' }, { phone: '' }, { password: 'short' }, { password: '12345678' }, { password: '87654321' }, { password: 'abcdefgh' }, { phone: '0916000001', password: '916000001' }, { password: 'password1' }] as Record<string, string>[]) assert.equal((await up(over)).status, 400, JSON.stringify(over));
   assert.equal(await n(), before);
-  const r = await up({ phone: '0916000002', role: 'staff', id: '1', tg_chat: '5', next: '/bag' }), c = sid(r); assert.equal(r.loc, '/account/notify?next=%2Fbag');
+  const r = await up({ phone: '0916000002', role: 'staff', id: '1', tg_chat: '5', next: '/bag' }), c = sid(r); assert.equal(r.loc, '/welcome?next=%2Fbag'); // new accounts see the welcome step first
   const u = await row("SELECT * FROM users WHERE phone = '+251916000002'"); assert.deepEqual([u.role, u.tg_chat, u.contact], ['customer', null, '']); assert.ok(!String(u.password).includes('blue-teff'));
   for (const phone of ['0916000002', '+251 916 000 002', '0911999999']) { const again = await up({ phone, password: 'other-pass-77' }); assert.equal(again.status, 400); assert.match(again.text, /already has an account/); assert.deepEqual(again.headers.getSetCookie().filter((x) => x.startsWith('sid=')), []); }
   const both = await Promise.all([up({ phone: '0916000003' }), up({ phone: '0916000003' })]); assert.deepEqual(both.map((x) => x.status).sort(), [303, 400]);
-  for (const next of ['https://evil.example', '//evil.example']) assert.equal((await up({ next })).loc, '/account/notify');
+  for (const next of ['https://evil.example', '//evil.example']) assert.equal((await up({ next })).loc, '/welcome');
   // No account: sent to sign up. No place for news: sent there. Only then an order.
-  const i = await add({ s0: '9' }), bag = `bag=${i.pid}.0.1`, body = { method: 'pickup', key: randomId(22), total: '900' };
+  const i = await add({ s0: '9' }), bag = `bag=${i.pid}.0.1`, body = { method: 'delivery', region: 'sidama', city: 'hawassa', address: 'Piassa, near the church', key: randomId(22), total: '900' };
   assert.match((await get('/bag', { cookie: bag })).text, /\/sign-up\?next=%2Fbag/); assert.equal((await post('/order', { cookie: bag, body })).loc, '/sign-up?next=%2Fbag');
   assert.match((await get('/bag', { cookie: `${c}; ${bag}` })).text, /\/account\/notify\?next=%2Fbag/); assert.equal((await post('/order', { cookie: `${c}; ${bag}`, body })).loc, '/account/notify?next=%2Fbag');
   const news = (b: Record<string, string>, cookie = c) => post('/account/notify', { cookie, body: b });
@@ -583,7 +588,8 @@ test('two customers, one last piece: only one gets it', async () => {
   }
 });
 test('search finds words in both languages, parts of words and any order', async () => {
-  await add({ title: 'Wool/linen Coat ÉCRU', description: 'የሐበሻ ቀሚስ፣ ጥጥ' });
+  // Its own staff account: by now the main one has used up its 120 admin actions a minute (the limiter is meant to stop that).
+  await add({ title: 'Wool/linen Coat ÉCRU', description: 'የሐበሻ ቀሚስ፣ ጥጥ' }, await staff('0911777001'));
   for (const q of ['linen', 'wool', 'lin', 'coat wool', 'COAT', 'écru', 'ቀሚስ', 'የሐበሻ', 'ጥጥ']) assert.ok((await get(`/shop?q=${encodeURIComponent(q)}`)).text.includes('Wool/linen Coat'), q);
   for (const q of ['inen', 'coat silk', "'", '\\', "coat' | 'shoes", ':*', '!coat']) { const r = await get(`/shop?q=${encodeURIComponent(q)}`); assert.equal(r.status, 200, q); if (q !== '!coat') assert.ok(!r.text.includes('Wool/linen Coat'), q); }
 });

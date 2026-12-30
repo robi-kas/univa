@@ -725,6 +725,8 @@ pub.post('/order', async (c) => {
   void tellCustomers(); // a connected Telegram gets the order and its link at once
   return c.redirect(u(`/order/${key}`), 303);
 });
+/** The order page can be opened by anyone the customer forwards the link to, so it shows only the end of a bank reference. */
+const maskRef = (ref: string) => `••••${ref.length > 4 ? ref.slice(-4) : ''}`;
 // Allows bare bank references (e.g. telebirr CHQ0FJ403O) OR official HTTPS receipt links from allowlisted Ethiopian banks.
 const TXN = /^(?:[A-Za-z0-9_-]{6,80}|https?:\/\/[^\s]{10,280})$/i;
 const txnField = (v: V, value: string, error?: string, hint?: string) => field(v, { name: 'txn', label: v.t('refOrLink'), value, error, hint: hint ?? v.t('txnHint'), required: true, attrs: 'maxlength="280" autocomplete="off" spellcheck="false"' });
@@ -893,7 +895,7 @@ ${o.contact === 'telegram' && open ? (o.tg_chat !== null ? html`<p class="notice
   <h2 class="pay-step-head">${t('ordHistory')}</h2>
   <ol class="ord-timeline">
     <li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('ordPlaced')}</b><small>${ago(v.lang, o.created_at)}</small></div></li>
-    ${o.proof_at ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('ordProofSent')} · ${pInfo.name}</b><small>${ago(v.lang, o.proof_at)}${o.txn ? html` · <span class="code">${o.txn}</span>` : ''}</small></div></li>` : html`<li><span class="ot-dot"></span><div><b>${t('os_unpaid')}</b><small>${t('heldFor', { n: Math.max(0, Math.ceil((o.hold_until - Date.now()) / MIN)) })}</small></div></li>`}
+    ${o.proof_at ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('ordProofSent')} · ${pInfo.name}</b><small>${ago(v.lang, o.proof_at)}${o.txn ? html` · <span class="code">${maskRef(o.txn)}</span>` : ''}</small></div></li>` : html`<li><span class="ot-dot"></span><div><b>${t('os_unpaid')}</b><small>${t('heldFor', { n: Math.max(0, Math.ceil((o.hold_until - Date.now()) / MIN)) })}</small></div></li>`}
     ${o.check_state === 'ok' ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('ordVerified')} · ${pInfo.name}</b><small>${t('checkOk', { bank: pInfo.name })}</small></div></li>` : o.status === 'confirmed' || o.status === 'done' ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('os_confirmed')}</b><small>${ago(v.lang, o.updated_at || o.created_at)}</small></div></li>` : ''}
     ${o.deliver_on ? html`<li class="is-done"><span class="ot-dot">${icon('box')}</span><div><b>${t('ordDelivered')}</b><small>${dayText(v.lang, o.deliver_on)}${o.deliver_time ? `, ${o.deliver_time}` : ''}</small></div></li>` : ''}
     ${o.status === 'done' ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('os_done')}</b><small>${ago(v.lang, o.updated_at || o.created_at)}</small></div></li>` : ''}
@@ -1021,7 +1023,7 @@ async function renderTicket(c: C, o: Order, allowFullAddress: boolean) {
         <div class="tk-meta-grid">
           <div><small>${t('name')}</small><b>${o.name}${buyer?.verified_buyer ? html` ${verifiedBadge(t('verBuyerBadge'))}` : ''}</b></div>
           <div><small>${t('orderNo', { n: o.id })}</small><b>${issued}</b></div>
-          <div><small>${t('payMethod')}</small><b>${pInfo.name}${o.txn ? html` · <span class="code">${o.txn.length > 18 ? `${o.txn.slice(0, 16)}…` : o.txn}</span>` : ''}</b></div>
+          <div><small>${t('payMethod')}</small><b>${pInfo.name}${o.txn ? html` · <span class="code">${maskRef(o.txn)}</span>` : ''}</b></div>
           <div><small>${t('m_delivery')}</small><b>${allowFullAddress && o.address ? o.address : t('ftLocation')}</b></div>
         </div>
         <ul class="tk-lines">${lines.map((l) => html`<li><span>${l.qty} × ${l.title} <small>(${sizeName(v.lang, l.size)})</small></span><b>${money(v.lang, l.price * l.qty)}</b></li>`)}</ul>
