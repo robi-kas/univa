@@ -589,6 +589,25 @@ test('UNIVA Food: restaurants, menus, one kitchen per order, Telegram accept/rej
   await until(() => told.some((x) => JSON.parse(x.body).chat_id === 7 && JSON.parse(x.body).text.includes('has not accepted')));
   rmSync(`${dir}/telegram.json`); told.splice(0);
 });
+test("UNIVA's own dishes: posted from the admin, shown on /food, no condition, ordered like any product", async () => {
+  const food = (await row("SELECT id, active FROM categories WHERE slug = 'food'")) as { id: number; active: number };
+  if (!food.active) await post(`/owner/categories/${food.id}/toggle`, { cookie: boss });
+  try {
+    assert.doesNotMatch((await get('/owner/items/new?category=food', { cookie: boss })).text, /name="condition"[^>]*>\s*<option/, 'no condition to pick for a dish');
+    const dish = await add({ category: 'food', title: 'Egna egna platter', description: 'Fresh every day.', price: '450', condition: 'vintage', s0: '5', s3: '' });
+    assert.equal((await row('SELECT condition FROM items WHERE id = ?', dish.id)).condition, 'new');
+    const page = (await get('/food')).text;
+    assert.ok(page.includes('From UNIVA') && page.includes('Egna egna platter'), 'on the Food page');
+    assert.doesNotMatch((await get(`/item/${(await row('SELECT pid FROM items WHERE id = ?', dish.id)).pid}`)).text, /pd-chip">(Vintage|Brand new|Pre-loved|Like new)/);
+    assert.doesNotMatch((await get('/shop/food')).text, /name="condition"/, 'no condition filter for food');
+    const r = await order(`${dish.pid}.0.1`, 450);
+    assert.doesNotMatch(r.text ?? '', /One restaurant per order/);
+    const o = await lastOrder();
+    assert.equal(o.total, 450); assert.equal(o.food, 0, 'no kitchen step: UNIVA prepares it');
+  } finally {
+    if (!food.active) await post(`/owner/categories/${food.id}/toggle`, { cookie: boss });
+  }
+});
 test('receipt: only on paid orders, with the real lines and total, never before the money is in', async () => {
   const i = await add2(), key = await paying(i.pid);
   assert.ok(!(await get(`/order/${key}`)).text.includes('data-receipt'), 'not before payment');

@@ -642,7 +642,7 @@ ${Object.keys(e).length ? html`<p class="alert" role="alert">${t('fixErrors')}</
 <form method="post" enctype="multipart/form-data" action="${action}" class="stack" data-photos="${config.maxPhotos}"><input type="hidden" name="category" value="${k.slug}">
 ${field(v, { name: 'title', label: t('title'), value: d.title, error: e.title, hint: t('titleHint'), required: true, attrs: 'minlength="3" maxlength="80"' })}
 ${field(v, { name: 'price', label: t('priceBirr'), value: d.price, error: e.price, required: true, attrs: 'inputmode="numeric" maxlength="12"' })}
-${field(v, { name: 'condition', label: t('condition'), value: d.condition, error: e.condition, required: true, options: Object.entries(CONDITIONS).map(([x, l]) => [x, pick(v.lang, l)]) })}
+${k.slug === 'food' ? html`<input type="hidden" name="condition" value="new">` /* a dish is always fresh: no condition to choose */ : field(v, { name: 'condition', label: t('condition'), value: d.condition, error: e.condition, required: true, options: Object.entries(CONDITIONS).map(([x, l]) => [x, pick(v.lang, l)]) })}
 ${field(v, { name: 'option_label', label: 'Option label (e.g. Size, Weight, Flavor, Pack, Storage)', value: optLblVal, attrs: 'maxlength="40" placeholder="Size / Flavor / Weight / Pack"' })}
 <fieldset class="stockset">
   <legend>${optLblVal || t('stock')} — presets &amp; stock</legend>
@@ -690,6 +690,7 @@ async function readPhotos(f: FormData): Promise<Photo[]> {
 export async function saveItem(c: C, item?: Item, mode: ItemMode = OWNER_ITEMS) {
   const f = await c.req.formData(), { draft: d, errors } = readDraft(f);
   if (!cat(d.category)) throw new HTTPException(400);
+  if (d.category === 'food') { d.condition = 'new'; delete errors.condition; } // dishes have no condition
   if (Object.keys(errors).length) return itemForm(c, d, errors, item, mode);
   let photos: Photo[];
   try {

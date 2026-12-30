@@ -121,7 +121,7 @@ export async function listing(v: V, o: { f: Filters; items: Card[]; total: numbe
     <form action="${u('/shop')}">
       ${f.q ? html`<input type="hidden" name="q" value="${f.q}">` : ''}${c ? html`<input type="hidden" name="category" value="${c.slug}">` : ''}
       ${select('size', (c?.sizes ?? ALL_SIZES).map((s) => [s, sizeName(v.lang, s)]))}
-      ${select('condition', Object.entries(CONDITIONS).map(([k, l]) => [k, pick(v.lang, l)]))}
+      ${c?.slug === 'food' ? '' : select('condition', Object.entries(CONDITIONS).map(([k, l]) => [k, pick(v.lang, l)]))}
       <fieldset class="range"><legend>${t('priceBirr')}</legend>${bound('min', t('from'))}${bound('max', t('to'))}</fieldset>
       <div class="field"><label for="x-sort">${t('sort')}</label><select id="x-sort" name="sort">${sortKeys.map((k) => html`<option value="${k}" ${k === f.sort ? 'selected' : ''}>${t(`sort_${k}` as Key)}</option>`)}</select></div>
       <div class="sf-actions"><button class="btn main wide">${t('apply')}</button>${filterCount || f.sort !== 'new' || f.q ? html`<a class="quiet sf-clear" href="${u(o.base)}">${t('clear')}</a>` : ''}</div>

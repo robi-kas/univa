@@ -236,6 +236,8 @@ pub.get('/food', async (c) => {
   const v = view(c), { t, u } = v, near = (c.req.query('near') ?? '').split(','), at = near.length === 2 ? readPin(near[0]!, near[1]!) : null;
   const fastOnly = c.req.query('fasting') === '1', fastToday = isFastingDay();
   const list = rankShops(await publicShops('restaurant'), at, km).map((r) => ({ ...r, open: isOpen(r) })).filter((r) => !fastOnly || r.fast_n > 0).sort((a, b) => Number(b.open) - Number(a.open));
+  // UNIVA's own dishes (posted from the admin, not by a restaurant), in stock and on show.
+  const own = (await search({ ...readFilters({}, FOOD), page: 1 })).items.filter((i) => !i.merchant_id && (!fastOnly || i.fasting));
   const trail = [{ name: t('home'), path: '/' }, { name: t('foodNav') }];
   return page(c, { title: t('foodTitle'), desc: t('foodDesc'), path: '/food', index: !at, body: html`<div class="wrap page-top">${crumbs(v, trail)}
     <div class="shops-head"><div><h1>${t('foodTitle')}</h1><p class="soft">${t('foodSub')}</p></div>
@@ -243,11 +245,12 @@ pub.get('/food', async (c) => {
     <p class="hint" data-near-status aria-live="polite"></p>
     ${holidayNote(v)}
     <div class="fast-bar${fastToday ? ' is-today' : ''}"><span>${icon('cookie')}<b>${t(fastToday ? 'fastToday' : 'fastNotToday')}</b></span><a class="btn${fastOnly ? ' main' : ''}" href="${u('/food')}${fastOnly ? '' : '?fasting=1'}"${fastOnly ? ' aria-current="true"' : ''}>${t(fastOnly ? 'fastShowAll' : 'fastOnly')}</a></div>
-    ${list.length ? html`<ul class="shops-grid">${list.map((r) => html`<li><a class="shop-card${r.open ? '' : ' is-closed'}" href="${u(`/food/${r.slug}`)}${fastOnly ? '?fasting=1' : ''}">
+    ${own.length ? html`<section class="food-own" aria-labelledby="food-own-h"><h2 id="food-own-h">${t('foodOwn')}</h2><p class="soft">${t('foodOwnSub')}</p>${grid(v, own, c.get('saved'), 4, false, true, c.get('bag'))}</section>` : ''}
+    ${list.length ? html`${own.length ? html`<h2 class="food-rest-h">${t('foodRestaurants')}</h2>` : ''}<ul class="shops-grid">${list.map((r) => html`<li><a class="shop-card${r.open ? '' : ' is-closed'}" href="${u(`/food/${r.slug}`)}${fastOnly ? '?fasting=1' : ''}">
       <span class="shop-av" aria-hidden="true">${initialsShop(r.shop_name)}</span>
       <span class="shop-txt"><b>${r.shop_name}</b><small>${r.city}${r.dist !== null ? ` · ${r.dist < 1 ? `${Math.round(r.dist * 1000)} m` : `${r.dist.toFixed(1)} km`}` : ''}</small>
         <span class="shop-meta"><b>${r.open ? t('foodOpen') : r.busy ? t('foodBusy') : t('foodOpensAt', { n: r.open_from })}</b> · ${t('foodPrep', { n: r.prep_min })}${r.fast_n ? ` · ${t('fastCount', { n: r.fast_n })}` : ''}${r.reaches ? html` · ${t('shopsReaches')}` : ''}</span></span>
-    </a></li>`)}</ul>` : html`<p class="empty">${t('foodNone')}</p>`}
+    </a></li>`)}</ul>` : own.length ? '' : html`<p class="empty">${t('foodNone')}</p>`}
   </div>` });
 });
 pub.get('/food/:slug', async (c) => {
@@ -373,8 +376,8 @@ async function itemPage(c: C, i: Item) {
   const shareUrl = `${config.origin}${u(path)}${viewer?.ref_code ? `?ref=${viewer.ref_code}` : ''}`;
   const shareBrand = (v.lang === 'am' ? shop.siteNameAm || config.nameAm : shop.siteName || config.name);
   const shareTextTg = v.lang === 'am'
-    ? `🛍 ${i.title} — ${money(v.lang, i.price)}\n${pick(v.lang, CONDITIONS[i.condition]!)} · ${name}\n🚚 ፈጣን ማድረስ ከ${shareBrand} (ሐዋሳ)`
-    : `🛍 ${i.title} — ${money(v.lang, i.price)}\n${pick(v.lang, CONDITIONS[i.condition]!)} · ${name}\n🚚 Fast delivery from ${shareBrand} (Hawassa)`;
+    ? `🛍 ${i.title} — ${money(v.lang, i.price)}\n${i.category === FOOD ? '' : `${pick(v.lang, CONDITIONS[i.condition]!)} · `}${name}\n🚚 ፈጣን ማድረስ ከ${shareBrand} (ሐዋሳ)`
+    : `🛍 ${i.title} — ${money(v.lang, i.price)}\n${i.category === FOOD ? '' : `${pick(v.lang, CONDITIONS[i.condition]!)} · `}${name}\n🚚 Fast delivery from ${shareBrand} (Hawassa)`;
   const shareTextWa = `${shareTextTg}\n${shareUrl}`;
   const trail = [{ name: t('home'), path: '/' }, { name, path: `/shop/${k.slug}` }, { name: i.title }];
   const [more, reviews] = await Promise.all([similar(i), reviewsForItem(i.id)]);
@@ -417,7 +420,7 @@ async function itemPage(c: C, i: Item) {
       seller: { '@type': 'Organization', name: brand },
     },
   }])];
-  const itemDesc = `${money(v.lang, i.price)}. ${pick(v.lang, CONDITIONS[i.condition]!)}. ${i.description.replace(/\s+/g, ' ').trim().slice(0, 140)}`.trim();
+  const itemDesc = `${money(v.lang, i.price)}. ${i.category === FOOD ? '' : `${pick(v.lang, CONDITIONS[i.condition]!)}. `}${i.description.replace(/\s+/g, ' ').trim().slice(0, 140)}`.trim();
   return page(c, {
     title: `${i.title} — ${money(v.lang, i.price)}`,
     desc: itemDesc,
@@ -455,7 +458,7 @@ async function itemPage(c: C, i: Item) {
   ${seller ? html`<p class="pd-seller">${icon('store')}<span>${t('soldBy')} <a href="${u(`/${i.category === FOOD ? 'food' : 'shops'}/${seller.slug}`)}">${seller.shop_name}</a></span></p>` : ''}
   <div class="pd-price-row">
     <p class="price">${money(v.lang, i.price)}</p>
-    <span class="pd-chip">${pick(v.lang, CONDITIONS[i.condition]!)}</span>
+    ${i.category === FOOD ? '' : html`<span class="pd-chip">${pick(v.lang, CONDITIONS[i.condition]!)}</span>`}
     <span class="pd-chip ${open.length ? 'is-ok' : 'is-out'}">${t(open.length ? 'inStock' : 'soldOut')}</span>
     ${revCount ? html`<a class="pd-rating-pill" href="#reviews">${icon('star')}<b>${avgText}</b><span>(${revCount})</span></a>` : ''}
   </div>
@@ -808,8 +811,9 @@ pub.post('/order', async (c) => {
     coinsUsed = Math.min(bal, Math.max(0, Math.floor((itemsTotal * rcfg.coinMaxSharePct) / 100)), Math.max(0, itemsTotal - promoDiscount));
   }
   if (Object.keys(e).length || !composed.ok) return bagPage(c, val, e);
-  // Food: one restaurant per order, nothing else in the bag, and only while it is open and not busy.
-  const rows = await fillBag(c.get('bag')), foodRows = rows.filter((r) => r.item.category === FOOD);
+  // Restaurant food: one restaurant per order, nothing else in the bag, and only while it is open and not busy.
+  // UNIVA's own dishes (posted from the admin, no restaurant) have no kitchen step: they order like any product.
+  const rows = await fillBag(c.get('bag')), foodRows = rows.filter((r) => r.item.category === FOOD && r.item.merchant_id);
   if (foodRows.length) {
     const kitchens = [...new Set(foodRows.map((r) => r.item.merchant_id))];
     if (foodRows.length !== rows.length) return bagPage(c, val, { food: 'foodMix' });
