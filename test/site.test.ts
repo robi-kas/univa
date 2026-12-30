@@ -512,6 +512,61 @@ test('discovery: shops near you, shop pages, sold by — only approved shops wit
   assert.ok(!(await get('/shops')).text.includes('Shashe Goods'));
   assert.equal((await get(`/shops/${far.slug}`)).status, 404);
 });
+test('UNIVA Food: restaurants, menus, one kitchen per order, Telegram accept/reject, late alerts', async () => {
+  const biz = await staff('0911600801', ['business']), prod = await staff('0911600802', ['product']), fin = await staff('0911600803', ['finance']);
+  const ck = await customer('0911600811');
+  assert.equal((await apply(ck, { shop_name: 'Lake Kitchen', phone: '0911600811', kind: 'restaurant' })).status, 303);
+  const m = await row("SELECT m.* FROM merchants m JOIN users u ON u.id = m.user_id WHERE u.phone = '+251911600811'");
+  assert.equal(m.kind, 'restaurant');
+  await post(`/owner/merchants/${m.id}/approve`, { cookie: biz });
+  // Always open for the test (hours past midnight are allowed); then menu items, food category only.
+  const prof = { shop_name: 'Lake Kitchen', phone: '0911600811', city: 'Hawassa', address: 'Lake side road', about: 'Fish and tibs', delivery_km: '8', payout_provider: '', open_from: '00:00', open_to: '23:59', prep_min: '25' };
+  assert.equal((await post('/seller/profile', { cookie: ck, body: { ...prof, open_from: '25:00' } })).status, 400);
+  assert.equal((await post('/seller/profile', { cookie: ck, body: prof })).loc, '/seller/profile?ok=changed');
+  assert.equal((await sellerAdd(ck, { title: 'Grilled tilapia' })).status, 400, 'restaurants post menu items only');
+  assert.equal((await sellerAdd(ck, { category: 'food', title: 'Grilled tilapia', s0: '20' })).loc, '/seller/items?ok=sentReview');
+  const dish = await row("SELECT * FROM items WHERE title = 'Grilled tilapia'");
+  await post(`/owner/items/${dish.pid}/review`, { cookie: prod, body: { decision: 'approve' } });
+  // Food pages; menus stay out of the ordinary shop.
+  assert.match((await get('/food')).text, /Lake Kitchen[\s\S]*Open now/);
+  assert.ok((await get(`/food/${m.slug}`)).text.includes('Grilled tilapia'));
+  assert.ok(!(await get('/shop?q=tilapia')).text.includes('Grilled tilapia'));
+  assert.ok(!(await get('/shops')).text.includes('Lake Kitchen'), 'restaurants are not in the shops list');
+  // One kitchen per order, nothing mixed in, and only while open.
+  const shopItem = await add2();
+  assert.match((await order(`${dish.pid}.0.1_${shopItem.pid}.0.1`, 1800)).text, /Food orders are separate/);
+  await post('/seller/busy', { cookie: ck });
+  assert.match((await order(`${dish.pid}.0.1`, 900)).text, /closed or busy/);
+  await post('/seller/busy', { cookie: ck });
+  // A food order: short hold, then the kitchen gets it on Telegram with buttons.
+  const token = '12345:' + 'F'.repeat(35);
+  writeFileSync(`${dir}/telegram.json`, JSON.stringify({ token, chat: 7, bot: 'medeb_bot', since: Date.now() }), { mode: 0o600 });
+  await run("UPDATE users SET tg_chat = 8811 WHERE phone = '+251911600811'");
+  const a = await paying(dish.pid as string), oa = await by(a);
+  assert.equal(oa.food, 1); assert.ok(Math.abs((oa.hold_until as number) - (oa.created_at as number) - 15 * 60_000) < 5000, '15-minute hold for food');
+  await move(a, 'new', 'confirmed', fin);
+  assert.equal((await by(a)).kitchen, 'waiting');
+  const toK = () => told.filter((x) => JSON.parse(x.body).chat_id === 8811);
+  await until(() => toK().length);
+  assert.match(JSON.stringify(JSON.parse(toK()[0]!.body).reply_markup), new RegExp(`k:${oa.id}:accept`));
+  // A tap from someone else's chat does nothing; the owner's tap accepts.
+  const tap = (from: number, act: string) => chats.push({ update_id: Date.now() + Math.random(), callback_query: { id: `q${Math.random()}`, from: { id: from }, data: `k:${oa.id}:${act}` } });
+  tap(9999, 'accept'); await new Promise((r) => setTimeout(r, 600));
+  assert.equal((await by(a)).kitchen, 'waiting', 'strangers cannot accept');
+  tap(8811, 'accept'); await until(async () => (await by(a)).kitchen === 'accepted');
+  assert.match((await get(`/order/${a}`)).text, /cooking your order/);
+  assert.equal((await post(`/seller/kitchen/${oa.id}/ready`, { cookie: ck })).loc, '/seller/orders?ok=changed');
+  assert.equal((await by(a)).kitchen, 'ready');
+  // Rejected: flagged for a refund. Late: the shop's chat hears about it once.
+  const b = await paying(dish.pid as string); await move(b, 'new', 'confirmed', fin);
+  const ob = await by(b);
+  assert.equal((await post(`/seller/kitchen/${ob.id}/reject`, { cookie: ck })).status, 303);
+  assert.match((await get('/owner?status=confirmed', { cookie: fin })).text, /refund the customer/);
+  const d = await paying(dish.pid as string); await move(d, 'new', 'confirmed', fin);
+  await run('UPDATE orders SET kitchen_due = 1 WHERE pid = ?', d);
+  await until(() => told.some((x) => JSON.parse(x.body).chat_id === 7 && JSON.parse(x.body).text.includes('has not accepted')));
+  rmSync(`${dir}/telegram.json`); told.splice(0);
+});
 let itemsStaff = '';
 /** Adds a product with its own product manager, so busy tests do not use up the main account's 120 admin actions a minute. */
 const add2 = async () => add({ s0: '9' }, itemsStaff ||= await staff('0911777003', ['product']));

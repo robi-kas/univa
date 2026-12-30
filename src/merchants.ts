@@ -7,7 +7,7 @@ export type MerchantStatus = (typeof MERCHANT_STATUSES)[number];
 export type Merchant = {
   id: number; user_id: number; shop_name: string; slug: string; phone: string; city: string; address: string; about: string;
   status: MerchantStatus; commission_bp: number; payout_provider: string; payout_name: string; payout_account: string;
-  admin_note: string; created_at: number; decided_at: number; decided_by: number | null; lat: number | null; lng: number | null; delivery_km: number;
+  admin_note: string; created_at: number; decided_at: number; decided_by: number | null; lat: number | null; lng: number | null; delivery_km: number; kind: 'shop' | 'restaurant'; open_from: string; open_to: string; busy: number; prep_min: number;
 };
 /** The default commission for new merchants, in basis points (1000 = 10%). */
 export const DEFAULT_COMMISSION_BP = 1000;
@@ -31,12 +31,12 @@ export async function setMerchantStatus(id: number, status: MerchantStatus, by: 
 }
 
 /** Shops the public can see: approved, with at least one product on show. */
-export type PublicShop = Pick<Merchant, 'id' | 'shop_name' | 'slug' | 'city' | 'about' | 'lat' | 'lng' | 'delivery_km'> & { live_n: number; fresh_at: number };
-export const publicShops = () => all<PublicShop>(
-  `SELECT m.id, m.shop_name, m.slug, m.city, m.about, m.lat, m.lng, m.delivery_km,
+export type PublicShop = Pick<Merchant, 'id' | 'shop_name' | 'slug' | 'city' | 'about' | 'lat' | 'lng' | 'delivery_km' | 'kind' | 'open_from' | 'open_to' | 'busy' | 'prep_min'> & { live_n: number; fresh_at: number };
+export const publicShops = (kind: 'shop' | 'restaurant' = 'shop') => all<PublicShop>(
+  `SELECT m.id, m.shop_name, m.slug, m.city, m.about, m.lat, m.lng, m.delivery_km, m.kind, m.open_from, m.open_to, m.busy, m.prep_min,
     count(i.id)::int AS live_n, COALESCE(MAX(i.updated_at), 0)::bigint AS fresh_at
    FROM merchants m JOIN items i ON i.merchant_id = m.id AND i.hidden = 0 AND i.review = ''
-   WHERE m.status = 'approved' GROUP BY m.id ORDER BY live_n DESC, m.shop_name LIMIT 500`);
+   WHERE m.status = 'approved' AND m.kind = ? GROUP BY m.id ORDER BY live_n DESC, m.shop_name LIMIT 500`, kind);
 export const shopBySlug = (slug: string) => one<Merchant>("SELECT * FROM merchants WHERE slug = ? AND status = 'approved'", slug);
 
 /**

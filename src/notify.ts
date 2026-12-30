@@ -10,6 +10,7 @@ import { localPhone, settings, type Settings } from './shop.ts';
 import { MailError, readMail, sendMail, type MailLink } from './mail.ts';
 import { WaError, readWa, sendWa, type WaLink } from './whatsapp.ts';
 import { html } from 'hono/html';
+import { kitchenTick, onKitchenButton } from './food.ts';
 
 /** Tells the shop about new orders, and customers about theirs, on Telegram. The token is a secret: it is never logged and never shown on a page. */
 export type Link = { token: string; chat: number; bot: string; since: number };
@@ -354,7 +355,7 @@ export async function tellCustomers(): Promise<void> {
 }
 
 type Msg = { text?: string; contact?: { phone_number?: string; user_id?: number }; location?: { latitude: number; longitude: number; live_period?: number }; from?: { id: number }; chat?: { id: number; type: string } };
-type Update = { update_id: number; message?: Msg; edited_message?: Msg };
+type Update = { update_id: number; message?: Msg; edited_message?: Msg; callback_query?: { id: string; from?: { id: number }; data?: string } };
 async function forgetChat(chat: number) {
   await run('UPDATE orders SET tg_chat = NULL WHERE tg_chat = ?', chat);
   await run('UPDATE users SET tg_chat = NULL WHERE tg_chat = ?', chat);
@@ -452,9 +453,10 @@ async function listen() {
     if (!l) { await sleep(5000); continue; }
     if (l.token !== token) { token = l.token; offset = 0; }
     try {
-      const got = await telegram<Update[]>(token, 'getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'edited_message'] }, 35);
+      const got = await telegram<Update[]>(token, 'getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'edited_message', 'callback_query'] }, 35);
       for (const x of Array.isArray(got) ? got : []) {
         offset = x.update_id + 1;
+        if (x.callback_query) { await onKitchenButton(token, x.callback_query); continue; } // a kitchen tapped Accept / Reject / Ready
         const reply = await onMessage(x);
         if (reply) await sendTgHtml(token, reply.chat, reply.text, {
           link_preview_options: { is_disabled: true },
@@ -472,6 +474,6 @@ export function startNotify() {
   let sweeping = false;
   setInterval(() => {
     if (!sweeping) { sweeping = true; sweepHolds().catch((e) => console.error(new Date().toISOString(), 'releasing held pieces failed', e)).finally(() => { sweeping = false; }); }
-    void notify(); void tellCustomers();
+    void notify(); void tellCustomers(); void kitchenTick().catch((e) => console.error(new Date().toISOString(), 'kitchen check failed', e));
   }, Number(process.env.NOTIFY_EVERY ?? 20_000)).unref();
 }

@@ -5,13 +5,14 @@ import { cat } from './catalog.ts';
 import type { Lang } from './i18n.ts';
 import { all, one, run, tx } from './db.ts';
 import { bookDelivery, bookSales } from './money.ts';
+import { FOOD_HOLD_MIN, KITCHEN_MIN, type Kitchen } from './food.ts';
 import type { Why } from './telebirr.ts';
 import { byPids, itemOptions, settings, stockOf, type Card } from './shop.ts';
 
 export type Status = 'new' | 'confirmed' | 'done' | 'cancelled';
 export const CONTACTS = ['telegram', 'whatsapp'] as const;
 export type Contact = (typeof CONTACTS)[number];
-export type Order = { id: number; pid: string; ticket_code: string | null; name: string; phone: string; method: 'pickup' | 'delivery'; address: string; note: string; total: number; status: Status; held: number; hold_until: number; txn: string | null; proof: string | null; proof_at: number | null; refused: number; check_state: '' | 'waiting' | 'pending' | 'ok'; check_why: Why | ''; check_note: string; check_at: number; check_n: number; told: '' | 'telegram' | 'whatsapp' | 'email'; email: string; deliver_on: string; deliver_time: string; user_id: number | null; contact: Contact; reach: string; lang: Lang; tg_chat: number | null; tg_due: number; bank_id: number | null; provider: string; delivery_zone_id: number | null; delivery_fee: number; promo_code: string; promo_discount: number; coins_used: number; coin_discount: number; refund_amount: number; refund_ref: string; refund_note: string; refunded_at: number; refunded_by: number | null; rider_id: number | null; rider_share_bp: number; vehicle_id: number | null; vehicle_fee: number; lat: number | null; lng: number | null; assigned_at: number; picked_at: number; delivered_at: number; created_at: number; updated_at: number };
+export type Order = { id: number; pid: string; ticket_code: string | null; name: string; phone: string; method: 'pickup' | 'delivery'; address: string; note: string; total: number; status: Status; held: number; hold_until: number; txn: string | null; proof: string | null; proof_at: number | null; refused: number; check_state: '' | 'waiting' | 'pending' | 'ok'; check_why: Why | ''; check_note: string; check_at: number; check_n: number; told: '' | 'telegram' | 'whatsapp' | 'email'; email: string; deliver_on: string; deliver_time: string; user_id: number | null; contact: Contact; reach: string; lang: Lang; tg_chat: number | null; tg_due: number; bank_id: number | null; provider: string; delivery_zone_id: number | null; delivery_fee: number; promo_code: string; promo_discount: number; coins_used: number; coin_discount: number; refund_amount: number; refund_ref: string; refund_note: string; refunded_at: number; refunded_by: number | null; rider_id: number | null; rider_share_bp: number; vehicle_id: number | null; vehicle_fee: number; lat: number | null; lng: number | null; food: number; kitchen: Kitchen; kitchen_at: number; kitchen_due: number; assigned_at: number; picked_at: number; delivered_at: number; created_at: number; updated_at: number };
 export type Line = { id: number; item_id: number | null; title: string; size: string; price: number; qty: number; merchant_id: number | null; commission_bp: number; ready_at: number };
 export type BagRow = BagLine & { item: Card; sizeName: string; left: number };
 
@@ -84,7 +85,7 @@ async function attempt<T>(fn: () => Promise<T>): Promise<T | 'short'> {
   try { return await tx(fn); } catch (e) { if (e instanceof Short) return 'short'; throw e; }
 }
 
-type New = Pick<Order, 'tg_chat' | 'pid' | 'name' | 'phone' | 'method' | 'address' | 'note' | 'contact' | 'reach' | 'email' | 'lang'> & { user_id: number; bank_id?: number | null; provider?: string; delivery_zone_id?: number | null; delivery_fee?: number; vehicle_id?: number | null; vehicle_fee?: number; lat?: number | null; lng?: number | null; promo_code?: string; promo_discount?: number; coins_used?: number; coin_discount?: number };
+type New = Pick<Order, 'tg_chat' | 'pid' | 'name' | 'phone' | 'method' | 'address' | 'note' | 'contact' | 'reach' | 'email' | 'lang'> & { user_id: number; bank_id?: number | null; provider?: string; delivery_zone_id?: number | null; delivery_fee?: number; vehicle_id?: number | null; vehicle_fee?: number; lat?: number | null; lng?: number | null; food?: boolean; promo_code?: string; promo_discount?: number; coins_used?: number; coin_discount?: number };
 const MAX_OPEN = 3;
 /** The pieces are held for an hour while the customer pays, so nobody pays for something that is gone. */
 export async function placeOrder(o: New, bag: BagLine[], seenTotal: number): Promise<'ok' | 'changed' | 'demo' | 'many'> {
@@ -111,9 +112,10 @@ export async function placeOrder(o: New, bag: BagLine[], seenTotal: number): Pro
       return 'changed';
     }
     const { id } = (await one<{ id: number }>('INSERT INTO orders (pid, user_id, tg_chat, tg_due, name, phone, method, address, note, contact, reach, email, lang, held, hold_until, total, bank_id, provider, delivery_zone_id, delivery_fee, promo_code, promo_discount, coins_used, coin_discount, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',
-      o.pid, o.user_id, o.tg_chat, o.tg_chat === null ? 0 : 1, o.name, o.phone, o.method, o.address, o.note, o.contact, o.reach, o.email, o.lang, 1, now + HOLD_MIN * 60_000, total, o.bank_id ?? null, o.provider ?? 'telebirr', o.method === 'delivery' ? (o.delivery_zone_id ?? null) : null, fee, o.promo_code ?? '', pDisc, o.coins_used ?? 0, cDisc, now, now))!;
+      o.pid, o.user_id, o.tg_chat, o.tg_chat === null ? 0 : 1, o.name, o.phone, o.method, o.address, o.note, o.contact, o.reach, o.email, o.lang, 1, now + (o.food ? FOOD_HOLD_MIN : HOLD_MIN) * 60_000, total, o.bank_id ?? null, o.provider ?? 'telebirr', o.method === 'delivery' ? (o.delivery_zone_id ?? null) : null, fee, o.promo_code ?? '', pDisc, o.coins_used ?? 0, cDisc, now, now))!;
     if (o.vehicle_id) await run('UPDATE orders SET vehicle_id = ?, vehicle_fee = ? WHERE id = ?', o.vehicle_id, o.vehicle_fee ?? 0, id); // its fee is already inside delivery_fee
     if (o.lat != null && o.lng != null) await run('UPDATE orders SET lat = ?, lng = ? WHERE id = ?', o.lat, o.lng, id); // the customer's map pin
+    if (o.food) await run('UPDATE orders SET food = 1 WHERE id = ?', id); // a restaurant order: a short hold, then the kitchen
     // A merchant's product: remember whose it is and the commission today, so later changes to the rate never touch this order.
     const shops = [...new Set(rows.map((r) => r.item.merchant_id).filter((x): x is number => !!x))];
     const rates = new Map((shops.length ? await all<{ id: number; commission_bp: number }>('SELECT id, commission_bp FROM merchants WHERE id = ANY(?)', shops) : []).map((m) => [m.id, m.commission_bp]));
@@ -176,6 +178,8 @@ export async function moveOrder(o: Order, from: Status, to: Status, paid = false
     if (to === 'confirmed' && o.method === 'delivery' && days) await run("UPDATE orders SET deliver_on = ? WHERE id = ? AND deliver_on = ''", addisDay(now + Number(days) * 86_400_000), o.id);
     if (paid) await run("UPDATE orders SET check_state = 'ok', check_why = '', check_note = '' WHERE id = ?", o.id);
     if (to === 'confirmed' && !was.held) await take(o.id);
+    // A paid food order goes to the kitchen, which has a few minutes to accept it.
+    if (to === 'confirmed') await run("UPDATE orders SET kitchen = 'waiting', kitchen_at = ?, kitchen_due = ?, kitchen_told = 0 WHERE id = ? AND food = 1 AND kitchen = ''", now, now + KITCHEN_MIN * 60_000, o.id);
     if (to === 'confirmed') {
       await ensureTicketCode(o.id);
       if (o.user_id) await run('UPDATE users SET verified_buyer = 1 WHERE id = ?', o.user_id);

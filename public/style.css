@@ -6765,3 +6765,4 @@ img[data-sk].is-loaded { opacity: 1; }
 .pd-seller { display: flex; align-items: center; gap: 6px; margin: 4px 0 10px; color: var(--ink-muted); font-size: 14px; }
 .pd-seller .i { width: 16px; height: 16px; }
 .pd-seller a { color: var(--ink-strong); font-weight: 600; }
+.shop-card.is-closed { opacity: .62; }

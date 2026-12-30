@@ -17,7 +17,9 @@ export function card(v: V, i: Card, saved: string[], eager = false, h2 = false, 
     ${!sizes.length || i.demo ? html`<span class="listing-badge">${v.t(sizes.length ? 'sample' : 'soldOut')}</span>` : (i.stock_total && i.stock_total > 0 && i.stock_total <= 3 ? html`<span class="listing-badge is-low">${v.t('lowStockBadge', { n: i.stock_total })}</span>` : '')}</div>
   <div class="listing-info">${h2 ? html`<h2>${title}</h2>` : html`<h3>${title}</h3>`}
     <p class="listing-price">${money(v.lang, i.price)}</p>
-    <p class="listing-meta">${pick(v.lang, CONDITIONS[i.condition]!)}, ${sizes.length ? html`${sizes.join() === 'One size' ? '' : `${v.t('size').toLowerCase()} `}${sizes.map((s) => sizeName(v.lang, s)).join(', ')}` : v.t('soldOut')}</p>
+    <p class="listing-meta">${i.category === 'food'
+      ? (sizes.length ? sizes.map((s) => sizeName(v.lang, s)).join(', ') : v.t('soldOut'))
+      : html`${pick(v.lang, CONDITIONS[i.condition]!)}, ${sizes.length ? html`${sizes.join() === 'One size' ? '' : `${v.t('size').toLowerCase()} `}${sizes.map((s) => sizeName(v.lang, s)).join(', ')}` : v.t('soldOut')}`}</p>
     ${quickAdd && sizes.length ? html`<form class="card-add" method="post" action="${v.u('/bag')}" data-quick-add data-added="${v.t('addedShort')}" data-soldout="${v.t('soldOut')}" data-full="${v.t('bagFull')}"><input type="hidden" name="pid" value="${i.pid}">${sizes.length > 1
       ? html`<select name="size" aria-label="${v.t('size')}: ${i.title}">${sizes.map((s) => html`<option value="${k!.sizes.indexOf(s)}">${sizeName(v.lang, s)}</option>`)}</select>`
       : html`<input type="hidden" name="size" value="${firstIdx}">`}<button class="add-btn" type="submit">${icon('handbag')}<span class="add-lbl">${v.t('addBag')}</span>${inBag ? html`<b class="btn-qty">${inBag}</b>` : ''}</button></form>` : ''}</div>

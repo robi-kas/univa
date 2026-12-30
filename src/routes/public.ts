@@ -28,7 +28,8 @@ import { filterQuery, grid, listing, searchBar } from '../views/shop.ts';
 import { can } from '../roles.ts';
 import { activeVehicles, vehicleName } from '../riders.ts';
 import { FRESH_MS, km, readPin } from '../geo.ts';
-import { publicShops, rankShops, shopBySlug } from '../merchants.ts';
+import { merchantById, publicShops, rankShops, shopBySlug } from '../merchants.ts';
+import { FOOD, isOpen } from '../food.ts';
 
 export const pub = new Hono<Env>();
 
@@ -220,6 +221,35 @@ pub.get('/shops', async (c) => {
     </a></li>`)}</ul>` : html`<p class="empty">${t('shopsNone')}</p>`}
   </div>` });
 });
+/* ---------- UNIVA Food: restaurants (open ones first) and their menus ---------- */
+const initialsShop = (n: string) => n.trim().split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 2).toUpperCase();
+pub.get('/food', async (c) => {
+  const v = view(c), { t, u } = v, near = (c.req.query('near') ?? '').split(','), at = near.length === 2 ? readPin(near[0]!, near[1]!) : null;
+  const list = rankShops(await publicShops('restaurant'), at, km).map((r) => ({ ...r, open: isOpen(r) })).sort((a, b) => Number(b.open) - Number(a.open));
+  const trail = [{ name: t('home'), path: '/' }, { name: t('foodNav') }];
+  return page(c, { title: t('foodTitle'), desc: t('foodDesc'), path: '/food', index: !at, body: html`<div class="wrap page-top">${crumbs(v, trail)}
+    <div class="shops-head"><div><h1>${t('foodTitle')}</h1><p class="soft">${t('foodSub')}</p></div>
+      <div class="shops-acts">${at ? html`<a class="btn" href="${u('/food')}">${t('shopsAll')}</a>` : ''}<button type="button" class="btn main" data-near-me data-busy="${t('pinFinding')}" data-denied="${t('pinDenied')}">${icon('pin')}<span>${t('shopsNearMe')}</span></button></div></div>
+    <p class="hint" data-near-status aria-live="polite"></p>
+    ${list.length ? html`<ul class="shops-grid">${list.map((r) => html`<li><a class="shop-card${r.open ? '' : ' is-closed'}" href="${u(`/food/${r.slug}`)}">
+      <span class="shop-av" aria-hidden="true">${initialsShop(r.shop_name)}</span>
+      <span class="shop-txt"><b>${r.shop_name}</b><small>${r.city}${r.dist !== null ? ` · ${r.dist < 1 ? `${Math.round(r.dist * 1000)} m` : `${r.dist.toFixed(1)} km`}` : ''}</small>
+        <span class="shop-meta"><b>${r.open ? t('foodOpen') : r.busy ? t('foodBusy') : t('foodOpensAt', { n: r.open_from })}</b> · ${t('foodPrep', { n: r.prep_min })}${r.reaches ? html` · ${t('shopsReaches')}` : ''}</span></span>
+    </a></li>`)}</ul>` : html`<p class="empty">${t('foodNone')}</p>`}
+  </div>` });
+});
+pub.get('/food/:slug', async (c) => {
+  const r = await shopBySlug(c.req.param('slug'));
+  if (!r || r.kind !== 'restaurant') throw new HTTPException(404);
+  const v = view(c), { t } = v, items = (await itemsOfMerchant(r.id)).filter((i) => !i.hidden && !i.review), open = isOpen(r);
+  const trail = [{ name: t('home'), path: '/' }, { name: t('foodNav'), path: '/food' }, { name: r.shop_name }];
+  return page(c, { title: r.shop_name, desc: r.about || t('foodDesc'), path: `/food/${r.slug}`, index: items.length > 0, body: html`<div class="wrap page-top">${crumbs(v, trail)}
+    <div class="shop-hero"><span class="shop-av is-big" aria-hidden="true">${initialsShop(r.shop_name)}</span>
+      <div><h1>${r.shop_name}</h1><p class="soft">${r.city} · ${r.open_from}–${r.open_to} · ${t('foodPrep', { n: r.prep_min })}</p>${r.about ? html`<p>${r.about}</p>` : ''}</div></div>
+    ${open ? '' : html`<p class="alert" role="alert">${r.busy ? t('foodBusyNote') : t('foodClosedNote', { n: r.open_from })}</p>`}
+    ${items.length ? grid(v, items, c.get('saved'), 4, true, open, c.get('bag')) : html`<p class="empty">${t('shopsEmpty')}</p>`}
+  </div>` });
+});
 pub.get('/shops/:slug', async (c) => {
   const m = await shopBySlug(c.req.param('slug'));
   if (!m) throw new HTTPException(404);
@@ -408,7 +438,7 @@ async function itemPage(c: C, i: Item) {
     <form method="post" action="${u(`/saved/${i.pid}`)}" data-save><button class="save-inline ${on ? 'is-saved' : ''}" aria-label="${t(on ? 'unsaveX' : 'saveX', { x: i.title })}" aria-pressed="${on ? 'true' : 'false'}">${icon('heart')}</button></form>
   </div>
   <h1>${i.title}</h1>
-  ${seller ? html`<p class="pd-seller">${icon('store')}<span>${t('soldBy')} <a href="${u(`/shops/${seller.slug}`)}">${seller.shop_name}</a></span></p>` : ''}
+  ${seller ? html`<p class="pd-seller">${icon('store')}<span>${t('soldBy')} <a href="${u(`/${i.category === FOOD ? 'food' : 'shops'}/${seller.slug}`)}">${seller.shop_name}</a></span></p>` : ''}
   <div class="pd-price-row">
     <p class="price">${money(v.lang, i.price)}</p>
     <span class="pd-chip">${pick(v.lang, CONDITIONS[i.condition]!)}</span>
@@ -666,7 +696,7 @@ async function bagPage(c: C, val: Partial<OrderForm> = {}, e: Record<string, str
   const mine = who ? await ordersOf(who.id, 3) : [];
   if (rows.length !== c.get('bag').length) writeBag(c, rows);
   return page(c, { title: t('yourBag'), path: '/bag', map: rows.length > 0, body: html`<div class="wrap page-top"><h1>${t('yourBag')}</h1>
-${Object.keys(e).length ? html`<p class="alert" role="alert">${t(e.demo ? 'bagDemo' : e.bag ? 'bagChanged' : e.many ? 'errMany' : 'fixErrors')}</p>` : ''}
+${Object.keys(e).length ? html`<p class="alert" role="alert">${t(e.food ? (e.food as Key) : e.demo ? 'bagDemo' : e.bag ? 'bagChanged' : e.many ? 'errMany' : 'fixErrors')}</p>` : ''}
 ${mine.length ? html`<section class="box recent"><h2>${t('myOrders')}</h2><ul class="lines">${mine.map((o) => html`<li><a href="${u(`/order/${o.pid}`)}">${t('orderNo', { n: o.id })}</a><span>${t(stateKey(o))}</span></li>`)}</ul></section>` : ''}
 ${!rows.length ? html`<div class="empty"><p>${t('bagEmpty')}</p><a class="btn main" href="${u('/shop')}">${t('allItems')}</a></div>` : html`<div class="checkout"><div><ul class="mine">${rows.map((r) => html`<li>${r.item.photo ? html`<img src="/photo/${r.item.photo}-p.webp" width="96" height="120" alt="">` : html`<span class="ph"></span>`}
   <div><h2><a href="${u('/item/' + slugOf(r.item))}">${r.item.title}</a></h2><p class="meta"><span>${t('size')}: ${sizeName(v.lang, r.sizeName)}</span><span>${money(v.lang, r.item.price)}</span></p>${r.qty > r.left ? html`<p class="err">${r.left ? t('onlyLeft', { n: r.left }) : t('soldOut')}</p>` : ''}</div>
@@ -765,13 +795,22 @@ pub.post('/order', async (c) => {
     coinsUsed = Math.min(bal, Math.max(0, Math.floor((itemsTotal * rcfg.coinMaxSharePct) / 100)), Math.max(0, itemsTotal - promoDiscount));
   }
   if (Object.keys(e).length || !composed.ok) return bagPage(c, val, e);
+  // Food: one restaurant per order, nothing else in the bag, and only while it is open and not busy.
+  const rows = await fillBag(c.get('bag')), foodRows = rows.filter((r) => r.item.category === FOOD);
+  if (foodRows.length) {
+    const kitchens = [...new Set(foodRows.map((r) => r.item.merchant_id))];
+    if (foodRows.length !== rows.length) return bagPage(c, val, { food: 'foodMix' });
+    if (kitchens.length !== 1 || !kitchens[0]) return bagPage(c, val, { food: 'foodOne' });
+    const rest = await merchantById(kitchens[0]);
+    if (!rest || rest.status !== 'approved' || rest.kind !== 'restaurant' || !isOpen(rest)) return bagPage(c, val, { food: 'foodClosed' });
+  }
   const chosenBank = banks.find((b) => String(b.id) === val.bank_id) ?? banks[0];
   const chosenZone = zones.find((z) => String(z.id) === val.zone_id);
   // The vehicle's extra fee comes from the shop's list, never from the form; an unknown choice falls back to the first one.
   const chosenVehicle = vehicles.find((x) => String(x.id) === val.vehicle_id) ?? vehicles[0];
   // Orders that hold pieces are scarcer, so one person cannot empty the shop.
   limit(`hold:${clientIp(c)}`, 10, HOUR);
-  const r = await placeOrder({ pid: key, user_id: who.id, name: who.name, phone: who.phone, method: 'delivery', address: composed.formatted, note: clean(val.note), contact: who.contact, reach: who.reach, email: who.email, tg_chat: who.tg_chat, lang: v.lang, bank_id: chosenBank?.id ?? null, provider: chosenBank?.provider ?? 'telebirr', delivery_zone_id: chosenZone?.id ?? null, delivery_fee: (chosenZone?.fee ?? 0) + (chosenVehicle?.fee ?? 0), vehicle_id: chosenVehicle?.id ?? null, vehicle_fee: chosenVehicle?.fee ?? 0, ...(readPin(val.lat, val.lng) ?? {}), promo_code: promoCode, promo_discount: promoDiscount, coins_used: coinsUsed, coin_discount: coinsUsed }, c.get('bag'), itemsTotal);
+  const r = await placeOrder({ pid: key, user_id: who.id, name: who.name, phone: who.phone, method: 'delivery', address: composed.formatted, note: clean(val.note), contact: who.contact, reach: who.reach, email: who.email, tg_chat: who.tg_chat, lang: v.lang, bank_id: chosenBank?.id ?? null, provider: chosenBank?.provider ?? 'telebirr', delivery_zone_id: chosenZone?.id ?? null, delivery_fee: (chosenZone?.fee ?? 0) + (chosenVehicle?.fee ?? 0), vehicle_id: chosenVehicle?.id ?? null, vehicle_fee: chosenVehicle?.fee ?? 0, ...(readPin(val.lat, val.lng) ?? {}), food: foodRows.length > 0, promo_code: promoCode, promo_discount: promoDiscount, coins_used: coinsUsed, coin_discount: coinsUsed }, c.get('bag'), itemsTotal);
   if (r !== 'ok') return bagPage(c, val, r === 'many' ? { many: 'x' } : r === 'demo' ? { demo: 'x' } : { bag: 'x' });
   const created = await orderBy(key);
   if (created && promoId) await consumePromo(promoId, who.id, created.id, promoDiscount).catch(() => {});
@@ -957,6 +996,7 @@ ${tracking ? html`<div class="pay-card ord-track-card"><b>${t('trackTitle')}</b>
     ${o.proof_at ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('ordProofSent')} · ${pInfo.name}</b><small>${ago(v.lang, o.proof_at)}${o.txn ? html` · <span class="code">${maskRef(o.txn)}</span>` : ''}</small></div></li>` : html`<li><span class="ot-dot"></span><div><b>${t('os_unpaid')}</b><small>${t('heldFor', { n: Math.max(0, Math.ceil((o.hold_until - Date.now()) / MIN)) })}</small></div></li>`}
     ${o.check_state === 'ok' ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('ordVerified')} · ${pInfo.name}</b><small>${t('checkOk', { bank: pInfo.name })}</small></div></li>` : o.status === 'confirmed' || o.status === 'done' ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('os_confirmed')}</b><small>${ago(v.lang, o.updated_at || o.created_at)}</small></div></li>` : ''}
     ${o.deliver_on ? html`<li class="is-done"><span class="ot-dot">${icon('box')}</span><div><b>${t('ordDelivered')}</b><small>${dayText(v.lang, o.deliver_on)}${o.deliver_time ? `, ${o.deliver_time}` : ''}</small></div></li>` : ''}
+    ${o.food && o.kitchen && o.status === 'confirmed' ? html`<li class="${o.kitchen === 'rejected' ? 'is-bad' : 'is-done'}"><span class="ot-dot">${icon(o.kitchen === 'rejected' ? 'x' : 'cookie')}</span><div><b>${t(`ordKit_${o.kitchen}` as Key)}</b><small>${ago(v.lang, o.kitchen_at)}</small></div></li>` : ''}
     ${rd ? html`<li class="is-done"><span class="ot-dot">${icon('pin')}</span><div><b>${t(o.picked_at ? 'ordOnTheWay' : 'ordRiderAssigned', { n: rd.name.split(/\s+/)[0] ?? '' })}</b><small>${o.picked_at ? html`${ago(v.lang, o.picked_at)} · <a href="tel:${rd.phone}">${localPhone(rd.phone)}</a>` : ago(v.lang, o.assigned_at)}</small></div></li>` : ''}
     ${o.status === 'done' ? html`<li class="is-done"><span class="ot-dot">${icon('check')}</span><div><b>${t('os_done')}</b><small>${ago(v.lang, o.updated_at || o.created_at)}</small></div></li>` : ''}
     ${o.status === 'cancelled' ? html`<li class="is-bad"><span class="ot-dot">${icon('x')}</span><div><b>${t('os_cancelled')}</b><small>${ago(v.lang, o.updated_at || o.created_at)}</small></div></li>` : ''}
@@ -1253,7 +1293,7 @@ files.get('/robots.txt', (c) => {
 });
 files.get('/sitemap.xml', async (c) => {
   limit(`sitemap:${clientIp(c)}`, 20, MIN);
-  const n = await categoryCounts(), items = await publicItems(), shops = await publicShops();
+  const n = await categoryCounts(), items = await publicItems(), shops = await publicShops(), kitchens = await publicShops('restaurant');
   const photos = items.length ? await all<{ item_id: number; id: string }>('SELECT DISTINCT ON (item_id) item_id, id FROM photos WHERE item_id = ANY(?) ORDER BY item_id, pos', items.map((i) => i.id)) : [];
   const photoByItem = new Map(photos.map((p) => [p.item_id, p.id]));
   type Entry = { p: string; m?: number; freq: string; pri: string; img?: string; imgTitle?: string };
@@ -1263,6 +1303,7 @@ files.get('/sitemap.xml', async (c) => {
     ...CATEGORIES.filter((k) => n[k.slug]).map((k) => ({ p: `/shop/${k.slug}`, freq: 'daily', pri: '0.8' })),
     ...items.map((i) => ({ p: `/item/${slugOf(i)}`, m: i.updated_at, freq: 'weekly', pri: '0.7', img: photoByItem.get(i.id), imgTitle: i.title })),
     ...(shops.length ? [{ p: '/shops', freq: 'daily', pri: '0.8' }, ...shops.map((m) => ({ p: `/shops/${m.slug}`, m: m.fresh_at, freq: 'weekly', pri: '0.6' }))] : []),
+    ...(kitchens.length ? [{ p: '/food', freq: 'daily', pri: '0.8' }, ...kitchens.map((m) => ({ p: `/food/${m.slug}`, m: m.fresh_at, freq: 'weekly', pri: '0.6' }))] : []),
     ...HELP_KEYS.map((k) => ({ p: `/${k}`, freq: 'monthly', pri: '0.5' })),
   ];
   const en = (p: string) => escXml(config.origin + p);

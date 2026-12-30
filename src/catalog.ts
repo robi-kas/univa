@@ -65,7 +65,8 @@ const toCat = (r: CategoryRow): Category => ({
 });
 
 export async function seedDefaultCategories() {
-  const cnt = await one<{ n: number }>('SELECT COUNT(*) AS n FROM categories');
+  // The (inactive) food category is made by the schema for menus; it does not count as "the shop already has categories".
+  const cnt = await one<{ n: number }>("SELECT COUNT(*) AS n FROM categories WHERE slug <> 'food'");
   if ((cnt?.n ?? 0) > 0) {
     // Ensure marketplace defaults (electronics, jewelry, beauty, home) are added once if not yet present.
     for (const d of DEFAULTS.slice(5)) {

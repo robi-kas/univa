@@ -16,6 +16,7 @@ import { anyItem, itemsOfMerchant, oneLine, sizesOf, slugOf, stockOf, str, type 
 import { field, icon, localPhone, page, view } from '../views/layout.ts';
 import { portalNav, type PortalItem } from '../views/portal.ts';
 import { readPin } from '../geo.ts';
+import { FOOD, isOpen, kitchenStep, validHm } from '../food.ts';
 import { itemForm, saveItem, type ItemMode } from './owner.ts';
 
 export const seller = new Hono<Env>();
@@ -77,6 +78,7 @@ function applyPage(c: C, m: Merchant | undefined, v: Partial<Apply>, e: Record<s
     ${m?.status === 'rejected' ? html`<p class="alert" role="alert">${t('sellerWasRejected', { n: m.admin_note || '—' })}</p>` : ''}
     <section class="cms-card cb-seller-card"><form method="post" action="${u('/seller/apply')}" class="stack">
       ${shopFields(c, v, e)}
+      ${field(vv, { name: 'kind', label: t('sellerKind'), value: m?.kind ?? 'shop', options: [['shop', t('sellerKindShop')], ['restaurant', t('sellerKindFood')]] })}
       <label class="cb-agree"><input type="checkbox" name="rights" value="1" required${e.rights ? ' aria-invalid="true"' : ''}><span>${t('sellerRights')}</span></label>
       ${e.rights ? html`<p class="err">${t('errRights')}</p>` : ''}
       <button class="btn main">${icon('store')}<span>${t('sellerApplyBtn')}</span></button>
@@ -101,7 +103,8 @@ seller.get('/seller', async (c) => {
   const live = items.filter((i) => !i.hidden && !i.review).length, waiting = items.filter((i) => i.review === 'pending').length, rejected = items.filter((i) => i.review === 'rejected').length;
   const tile = (tone: string, k: Key, n: number) => html`<article class="cb-tile cb-${tone} cb-in"><h2 class="cb-tile-h">${t(k)}</h2><p class="cb-fig" data-cb-count="${n}">${n}</p></article>`;
   return page(c, { title: t('sellerHome'), path: '/seller', body: html`<div class="wrap cb-dash">${nav(c, '/seller', m)}
-    <div class="cb-head"><h1 class="cb-rise" data-cb-rise>${m.shop_name}</h1><a class="btn main" href="${u('/seller/items/new')}">${icon('plus')}<span>${t('addItem')}</span></a></div>
+    <div class="cb-head"><h1 class="cb-rise" data-cb-rise>${m.shop_name}</h1><a class="btn main" href="${u('/seller/items/new')}">${icon('plus')}<span>${t('addItem')}</span></a>
+      ${m.kind === 'restaurant' ? html`<form method="post" action="${u('/seller/busy')}"><button class="btn${m.busy ? ' main' : ''}">${t(m.busy ? 'sellerOpenAgain' : 'sellerGoBusy')}</button></form><span class="cb-live${isOpen(m) ? '' : ' is-calm'}"><span class="cb-ping" aria-hidden="true"></span>${t(isOpen(m) ? 'foodOpen' : m.busy ? 'foodBusy' : 'foodClosedNow')}</span>` : ''}</div>
     <section class="cb-kpis">${tile('sky', 'sellerAll', items.length)}${tile('mint', 'merchLive', live)}${tile('lemon', 'revWaiting', waiting)}${tile('coral', 'revRejected', rejected)}</section>
     <section class="cms-card"><div class="section-heading"><h2>${t('sellerNeedsYou')}</h2><a class="text-link" href="${u('/seller/items')}">${t('sellerProducts')} ${icon('arrow')}</a></div>
       ${rejected || waiting ? html`<ul class="lines">${items.filter((i) => i.review).slice(0, 8).map((i) => html`<li><a href="${u(`/seller/items/${i.pid}`)}">${i.title}</a><b class="${i.review === 'rejected' ? 'err' : ''}">${t(i.review === 'pending' ? 'revWaitingOne' : 'revRejected')}</b></li>`)}</ul>` : html`<p class="soft">${t('sellerAllGood')}</p>`}
@@ -121,8 +124,9 @@ seller.post('/seller/apply', async (c) => {
   if (m && m.status !== 'rejected') return c.redirect(view(c).u('/seller'), 303);
   if (Object.keys(e).length) return applyPage(c, m, v, e);
   const phone = phoneNumber(v.phone)!;
-  if (m) await run("UPDATE merchants SET shop_name = ?, phone = ?, city = ?, address = ?, about = ?, status = 'pending', admin_note = '', decided_at = 0 WHERE id = ?", v.shop_name, phone, v.city, v.address, v.about, m.id);
-  else await run('INSERT INTO merchants (user_id, shop_name, slug, phone, city, address, about, commission_bp, created_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT (user_id) DO NOTHING', who.id, v.shop_name, shopSlug(v.shop_name), phone, v.city, v.address, v.about, DEFAULT_COMMISSION_BP, Date.now());
+  const kind = str(f, 'kind', 12) === 'restaurant' ? 'restaurant' : 'shop';
+  if (m) await run("UPDATE merchants SET shop_name = ?, phone = ?, city = ?, address = ?, about = ?, kind = ?, status = 'pending', admin_note = '', decided_at = 0 WHERE id = ?", v.shop_name, phone, v.city, v.address, v.about, kind, m.id);
+  else await run('INSERT INTO merchants (user_id, shop_name, slug, phone, city, address, about, kind, commission_bp, created_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT (user_id) DO NOTHING', who.id, v.shop_name, shopSlug(v.shop_name), phone, v.city, v.address, v.about, kind, DEFAULT_COMMISSION_BP, Date.now());
   await logAudit(c, 'merchant.apply', `user:${who.id}`, v.shop_name);
   return c.redirect(view(c).u('/seller?ok=sellerApplied'), 303);
 });
@@ -142,13 +146,23 @@ seller.get('/seller/items', async (c) => {
         <form method="post" action="${u(`/seller/items/${i.pid}/delete`)}" data-confirm="${t('del')}: ${i.title}"><button class="btn danger">${t('del')}</button></form></div></li>`; })}</ul>` : html`<p class="empty">${t('sellerNoProducts')}</p>`}
   </div>` });
 });
-seller.get('/seller/items/new', async (c) => { const m = await approved(c); return itemForm(c, { category: c.req.query('category') }, {}, undefined, modeFor(m)); });
-seller.post('/seller/items/new', async (c) => { const m = await approved(c); return saveItem(c, undefined, modeFor(m)); });
+seller.get('/seller/items/new', async (c) => { const m = await approved(c); return itemForm(c, { category: m.kind === 'restaurant' ? FOOD : c.req.query('category') }, {}, undefined, modeFor(m)); });
+/** Restaurants sell menu items only, shops never do: the category is checked before anything is saved. */
+const rightCategory = async (c: C, m: Merchant) => ((await c.req.formData()).get('category') === FOOD) === (m.kind === 'restaurant');
+seller.post('/seller/items/new', async (c) => { const m = await approved(c); if (!(await rightCategory(c, m))) throw new HTTPException(400); return saveItem(c, undefined, modeFor(m)); });
+/** Restaurants switch "busy" on and off in one tap: while busy, nobody can order from them. */
+seller.post('/seller/busy', async (c) => {
+  const m = await approved(c);
+  if (m.kind !== 'restaurant') throw new HTTPException(404);
+  await run('UPDATE merchants SET busy = ? WHERE id = ?', m.busy ? 0 : 1, m.id);
+  await logAudit(c, m.busy ? 'seller.open' : 'seller.busy', `merchant:${m.id}`, m.shop_name);
+  return c.redirect(view(c).u('/seller?ok=changed'), 303);
+});
 seller.get('/seller/items/:pid', async (c) => {
   const m = await approved(c), i: Item = await ownItem(c, m);
   return itemForm(c, { ...i, optionLabel: i.option_label, stock: await stockOf(i.id) }, {}, i, modeFor(m));
 });
-seller.post('/seller/items/:pid', async (c) => { const m = await approved(c); return saveItem(c, await ownItem(c, m), modeFor(m)); });
+seller.post('/seller/items/:pid', async (c) => { const m = await approved(c); if (!(await rightCategory(c, m))) throw new HTTPException(400); return saveItem(c, await ownItem(c, m), modeFor(m)); });
 seller.post('/seller/items/:pid/:act{hide|show|delete}', async (c) => {
   const m = await approved(c), i = await ownItem(c, m), act = c.req.param('act');
   if (act === 'delete') {
@@ -161,7 +175,7 @@ seller.post('/seller/items/:pid/:act{hide|show|delete}', async (c) => {
   return c.redirect(view(c).u(`/seller/items?ok=${act === 'delete' ? 'deleted' : 'changed'}`), 303);
 });
 
-function profilePage(c: C, m: Merchant, v: Partial<Apply & { payout_provider: string; payout_name: string; payout_account: string; lat: string; lng: string; delivery_km: string }>, e: Record<string, string> = {}) {
+function profilePage(c: C, m: Merchant, v: Partial<Apply & { payout_provider: string; payout_name: string; payout_account: string; lat: string; lng: string; delivery_km: string; open_from: string; open_to: string; prep_min: string }>, e: Record<string, string> = {}) {
   const vv = view(c), { t, u } = vv;
   return page(c, { title: t('sellerProfile'), path: '/seller/profile', map: true, body: html`<div class="wrap">${nav(c, '/seller/profile', m)}
     <div class="dash-page-head"><div><h1>${t('sellerProfile')}</h1><p class="soft">${t('sellerProfileSub', { n: (m.commission_bp / 100).toString() })}</p></div></div>
@@ -172,6 +186,11 @@ function profilePage(c: C, m: Merchant, v: Partial<Apply & { payout_provider: st
       <div class="cb-map" data-map-pick data-lat="sp-lat" data-lng="sp-lng" data-done="${t('pinDone')}" data-outside="${t('pinOutside')}" data-finding="${t('pinFinding')}" data-denied="${t('pinDenied')}" role="application" aria-label="${t('sellerWhere')}"></div>
       <div class="co-pin-acts"><button type="button" class="btn" data-map-locate>${icon('pin')}<span>${t('pinLocate')}</span></button><span class="soft" data-map-status aria-live="polite"></span></div>
       ${field(vv, { name: 'delivery_km', label: t('sellerRadius'), value: v.delivery_km, error: e.delivery_km, hint: t('sellerRadiusHint'), attrs: 'inputmode="numeric" maxlength="3"' })}
+      ${m.kind === 'restaurant' ? html`<h2>${t('sellerHours')}</h2><div class="cms-cols-2">
+        ${field(vv, { name: 'open_from', label: t('sellerOpenFrom'), value: v.open_from, error: e.hours, hint: t('sellerHoursHint'), attrs: 'maxlength="5" placeholder="08:00" pattern="[0-2][0-9]:[0-5][0-9]"' })}
+        ${field(vv, { name: 'open_to', label: t('sellerOpenTo'), value: v.open_to, attrs: 'maxlength="5" placeholder="22:00" pattern="[0-2][0-9]:[0-5][0-9]"' })}
+        ${field(vv, { name: 'prep_min', label: t('sellerPrep'), value: v.prep_min, error: e.prep_min, attrs: 'inputmode="numeric" maxlength="3"' })}
+      </div>` : ''}
       <h2>${t('sellerPayout')}</h2><p class="soft">${t('sellerPayoutSub')}</p>
       <div class="cms-cols-2">
         ${field(vv, { name: 'payout_provider', label: t('sellerPayoutBank'), value: v.payout_provider, error: e.payout_provider, options: [['', '—'], ...PROVIDERS.map((p) => [p.id, p.name] as [string, string])] })}
@@ -183,7 +202,7 @@ function profilePage(c: C, m: Merchant, v: Partial<Apply & { payout_provider: st
     </form></section>
   </div>` }, Object.keys(e).length ? 400 : 200);
 }
-seller.get('/seller/profile', async (c) => { const m = await approved(c); return profilePage(c, m, { ...m, phone: localPhone(m.phone), lat: m.lat == null ? '' : String(m.lat), lng: m.lng == null ? '' : String(m.lng), delivery_km: String(m.delivery_km) }); });
+seller.get('/seller/profile', async (c) => { const m = await approved(c); return profilePage(c, m, { ...m, phone: localPhone(m.phone), lat: m.lat == null ? '' : String(m.lat), lng: m.lng == null ? '' : String(m.lng), delivery_km: String(m.delivery_km), open_from: m.open_from, open_to: m.open_to, prep_min: String(m.prep_min) }); });
 seller.post('/seller/profile', async (c) => {
   const m = await approved(c), f = await c.req.formData(), { v, e } = readApply(f), who = me(c);
   const pay = { payout_provider: str(f, 'payout_provider', 20), payout_name: oneLine(str(f, 'payout_name', 60)), payout_account: str(f, 'payout_account', 30).replace(/[\s-]/g, '') };
@@ -192,28 +211,32 @@ seller.post('/seller/profile', async (c) => {
   if (pay.payout_provider && !/^[0-9A-Za-z+]{4,30}$/.test(pay.payout_account)) e.payout_account = 'errPayoutAccount';
   const pin = readPin(str(f, 'lat', 14), str(f, 'lng', 14)), radius = Math.round(Number(str(f, 'delivery_km', 4) || '10'));
   if (!Number.isFinite(radius) || radius < 1 || radius > 100) e.delivery_km = 'errRadius';
+  // Restaurants: daily hours in Addis time (may run past midnight) and the usual preparation time.
+  const hours = { from: str(f, 'open_from', 5) || m.open_from, to: str(f, 'open_to', 5) || m.open_to, prep: Math.round(Number(str(f, 'prep_min', 4) || String(m.prep_min))) };
+  if (m.kind === 'restaurant' && (!validHm(hours.from) || !validHm(hours.to) || hours.from === hours.to)) e.hours = 'errHours';
+  if (m.kind === 'restaurant' && (!Number.isFinite(hours.prep) || hours.prep < 5 || hours.prep > 120)) e.prep_min = 'errPrep';
   // Where the money goes is the one thing a thief would change: it needs the password again.
   const payChanged = pay.payout_provider !== m.payout_provider || pay.payout_name !== m.payout_name || pay.payout_account !== m.payout_account;
   if (payChanged) {
     limit(`confirm:${who.id}`, 8, 15 * MIN);
     if (!(await checkPassword(str(f, 'confirm', 201), (await one<{ password: string }>('SELECT password FROM users WHERE id = ?', who.id))?.password))) e.confirm = 'errCurrent';
   }
-  if (Object.keys(e).length) return profilePage(c, m, { ...v, ...pay, lat: str(f, 'lat', 14), lng: str(f, 'lng', 14), delivery_km: str(f, 'delivery_km', 4) }, e);
-  await run('UPDATE merchants SET shop_name = ?, phone = ?, city = ?, address = ?, about = ?, payout_provider = ?, payout_name = ?, payout_account = ?, lat = ?, lng = ?, delivery_km = ? WHERE id = ?',
-    v.shop_name, phoneNumber(v.phone)!, v.city, v.address, v.about, pay.payout_provider, pay.payout_name, pay.payout_account, pin?.lat ?? null, pin?.lng ?? null, radius, m.id);
+  if (Object.keys(e).length) return profilePage(c, m, { ...v, ...pay, lat: str(f, 'lat', 14), lng: str(f, 'lng', 14), delivery_km: str(f, 'delivery_km', 4), open_from: hours.from, open_to: hours.to, prep_min: String(hours.prep) }, e);
+  await run('UPDATE merchants SET shop_name = ?, phone = ?, city = ?, address = ?, about = ?, payout_provider = ?, payout_name = ?, payout_account = ?, lat = ?, lng = ?, delivery_km = ?, open_from = ?, open_to = ?, prep_min = ? WHERE id = ?',
+    v.shop_name, phoneNumber(v.phone)!, v.city, v.address, v.about, pay.payout_provider, pay.payout_name, pay.payout_account, pin?.lat ?? null, pin?.lng ?? null, radius, hours.from, hours.to, m.kind === 'restaurant' ? hours.prep : m.prep_min, m.id);
   await logAudit(c, payChanged ? 'seller.payout' : 'seller.profile', `merchant:${m.id}`, payChanged ? `${pay.payout_provider} ••••${pay.payout_account.slice(-4)}` : v.shop_name);
   return c.redirect(view(c).u('/seller/profile?ok=changed'), 303);
 });
 
 /* ---------- Orders and earnings: a merchant sees their own lines, never the customer's details (UNIVA delivers) ---------- */
-type SellerLine = { id: number; order_id: number; title: string; size: string; price: number; qty: number; commission_bp: number; ready_at: number; status: string; refunded_at: number; created_at: number; deliver_on: string };
+type SellerLine = { id: number; order_id: number; title: string; size: string; price: number; qty: number; commission_bp: number; ready_at: number; status: string; refunded_at: number; created_at: number; deliver_on: string; food: number; kitchen: string };
 seller.get('/seller/orders', async (c) => {
   const m = await approved(c), v = view(c), { t, u } = v;
   const lines = await all<SellerLine>(
-    `SELECT l.id, l.order_id, l.title, l.size, l.price, l.qty, l.commission_bp, l.ready_at, o.status, o.refunded_at, o.created_at, o.deliver_on
+    `SELECT l.id, l.order_id, l.title, l.size, l.price, l.qty, l.commission_bp, l.ready_at, o.status, o.refunded_at, o.created_at, o.deliver_on, o.food, o.kitchen
      FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE l.merchant_id = ? AND o.status IN ('confirmed', 'done', 'cancelled') AND (o.status <> 'cancelled' OR o.refunded_at > 0)
-     ORDER BY (o.status = 'confirmed' AND l.ready_at = 0) DESC, o.created_at DESC LIMIT 200`, m.id);
-  const state = (l: SellerLine): [string, Key] => l.refunded_at ? ['cancelled', 'refunded'] : l.status === 'done' ? ['confirmed', 'os_done'] : l.ready_at ? ['new', 'lineReady'] : ['new', 'linePrepare'];
+     ORDER BY (o.kitchen = 'waiting') DESC, (o.status = 'confirmed' AND l.ready_at = 0) DESC, o.created_at DESC LIMIT 200`, m.id);
+  const state = (l: SellerLine): [string, Key] => l.refunded_at ? ['cancelled', 'refunded'] : l.food && l.status === 'confirmed' && l.kitchen ? [l.kitchen === 'rejected' ? 'cancelled' : 'new', `kit_${l.kitchen}` as Key] : l.status === 'done' ? ['confirmed', 'os_done'] : l.ready_at ? ['new', 'lineReady'] : ['new', 'linePrepare'];
   return page(c, { title: t('sellerOrders'), path: '/seller/orders', body: html`<div class="wrap">${nav(c, '/seller/orders', m)}
     <div class="dash-page-head"><div><h1>${t('sellerOrders')}</h1><p class="soft">${t('sellerOrdersSub')}</p></div></div>
     ${lines.length ? html`<ul class="u-list">${lines.map((l) => { const [cls, k] = state(l), gross = l.price * l.qty; return html`<li class="u-card cb-seller-line">
@@ -223,9 +246,19 @@ seller.get('/seller/orders', async (c) => {
         <span class="st ${cls}">${t(k)}</span>
       </div>
       <div class="u-stats"><span><b>${money(v.lang, gross)}</b> ${t('lineSale')}</span><span><b>${money(v.lang, gross - commissionOf(gross, l.commission_bp))}</b> ${t('lineYours')}</span></div></div>
-      ${l.status === 'confirmed' && !l.ready_at && !l.refunded_at ? html`<form method="post" action="${u(`/seller/orders/${l.id}/ready`)}"><button class="btn main">${icon('check')}<span>${t('lineMarkReady')}</span></button></form>` : ''}
+      ${l.food && l.status === 'confirmed' && (l.kitchen === 'waiting' || l.kitchen === 'accepted') ? html`<div class="u-acts"><div class="u-acts-end">
+        ${l.kitchen === 'waiting' ? html`<form method="post" action="${u(`/seller/kitchen/${l.order_id}/accept`)}"><button class="btn main">${t('kitAccept')}</button></form><form method="post" action="${u(`/seller/kitchen/${l.order_id}/reject`)}" data-confirm="${t('kitReject')}?"><button class="btn danger">${t('kitReject')}</button></form>`
+          : html`<form method="post" action="${u(`/seller/kitchen/${l.order_id}/ready`)}"><button class="btn main">${t('kitReady')}</button></form>`}
+      </div></div>` : ''}
+      ${l.food ? '' : l.status === 'confirmed' && !l.ready_at && !l.refunded_at ? html`<form method="post" action="${u(`/seller/orders/${l.id}/ready`)}"><button class="btn main">${icon('check')}<span>${t('lineMarkReady')}</span></button></form>` : ''}
     </li>`; })}</ul>` : html`<p class="empty">${t('sellerNoOrders')}</p>`}
   </div>` });
+});
+seller.post('/seller/kitchen/:id{\\d+}/:act{accept|reject|ready}', async (c) => {
+  const m = await approved(c), id = Number(c.req.param('id')), act = c.req.param('act') as 'accept' | 'reject' | 'ready';
+  if (!(await kitchenStep(id, m.id, act))) throw new HTTPException(404);
+  await logAudit(c, `kitchen.${act}`, `order:${id}`, m.shop_name);
+  return c.redirect(view(c).u('/seller/orders?ok=changed'), 303);
 });
 seller.post('/seller/orders/:line{\\d+}/ready', async (c) => {
   const m = await approved(c), id = Number(c.req.param('line'));

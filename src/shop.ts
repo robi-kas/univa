@@ -28,7 +28,8 @@ export const itemWords = (title: string, description: string) => [...new Set(wor
 export const searchQuery = (q: string) => words(q).slice(0, 8).map((w) => `'${w}':*`).join(' & ');
 
 function where(f: Filters, skip?: string): [string, (string | number)[]] {
-  const sql = ['i.hidden = 0'], p: (string | number)[] = [];
+  // Menus live on /food: the ordinary shop and its search leave them out.
+  const sql = ["i.hidden = 0", ...(f.category === 'food' ? [] : ["i.category <> 'food'"])], p: (string | number)[] = [];
   const add = (s: string, ...v: (string | number)[]) => { sql.push(s); p.push(...v); };
   if (f.category) add('i.category = ?', f.category);
   if (f.min !== undefined) add('i.price >= ?', f.min);

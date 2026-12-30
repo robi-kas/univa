@@ -457,6 +457,7 @@ owner.get('/owner', async (c) => {
             </div>
           </div>
 
+          ${o.food ? html`<div class="ord-note-box${o.kitchen === 'rejected' && !o.refunded_at ? ' cb-refunded' : ''}"><b>${t('kitHead')}</b><span>${t(o.kitchen ? (`kit_${o.kitchen}` as Key) : 'kit_unpaid')}${o.kitchen === 'rejected' && !o.refunded_at ? ` — ${t('kitRefundNow')}` : ''}</span></div>` : ''}
           ${o.refunded_at ? html`<div class="ord-note-box cb-refunded"><b>${t('refunded')}</b><span>${money(v.lang, o.refund_amount)} · ${o.refund_ref} · ${o.refund_note} · ${ago(v.lang, o.refunded_at)}</span></div>` : ''}
           ${!o.refunded_at && (rowSt === 'confirmed' || rowSt === 'done') && can(c, 'orders.refund') ? html`<details class="cb-refund"><summary class="btn">${t('refundBtn')}</summary>
             <form method="post" action="${u(`/owner/orders/${o.pid}/refund`)}" class="stack" data-confirm="${t('refundAsk', { n: o.id })}">
@@ -2389,7 +2390,7 @@ owner.get('/owner/merchants', async (c) => {
       <div class="u-card-top">
         <div class="u-id-row"><span class="u-av is-init">${initialsOf(m.shop_name)}</span><div>
           <b class="u-name-line">${m.shop_name}</b>
-          <span class="st${m.status === 'approved' ? ' confirmed' : m.status === 'pending' ? ' new' : ' cancelled'}">${t(`ms_${m.status}` as Key)}</span>
+          <span class="st${m.status === 'approved' ? ' confirmed' : m.status === 'pending' ? ' new' : ' cancelled'}">${t(`ms_${m.status}` as Key)}</span>${m.kind === 'restaurant' ? html` <span class="cb-seller-tag">${icon('cookie')}${t('sellerKindFood')}</span>` : ''}
           <p class="soft">${m.owner_name} · ${localPhone(m.owner_phone)}${m.city ? ` · ${m.city}` : ''} · ${ago(v.lang, m.created_at)}</p>
         </div></div>
         <div class="u-stats"><span><b>${m.items_n}</b> ${t('merchItems')}</span><span><b>${m.live_n}</b> ${t('merchLive')}</span><span><b>${(m.commission_bp / 100).toFixed(m.commission_bp % 100 ? 1 : 0)}%</b> ${t('merchCommission')}</span></div>
@@ -2530,7 +2531,7 @@ owner.get('/owner/dispatch', async (c) => {
     ${orders.length ? html`<ul class="u-list">${orders.map((o) => { const n = (lines.get(o.id) ?? []).reduce((s2, l) => s2 + l.qty, 0), best = suggestRider(board, o.vehicle_id, pickup); return html`<li class="u-card">
       <div class="u-card-top"><div>
         <b class="u-name-line">${t('orderNo', { n: o.id })} · ${o.name}</b>
-        <span class="st ${o.picked_at ? 'confirmed' : 'new'}">${t(!o.rider_id ? 'dispNoRider' : o.picked_at ? 'rdOnTheWay' : 'rdToPick')}</span>${o.vehicle_id ? html` <span class="cb-seller-tag">${vehicleName(vmap.get(o.vehicle_id), v.lang)}</span>` : ''}
+        <span class="st ${o.picked_at ? 'confirmed' : 'new'}">${t(!o.rider_id ? 'dispNoRider' : o.picked_at ? 'rdOnTheWay' : 'rdToPick')}</span>${o.vehicle_id ? html` <span class="cb-seller-tag">${vehicleName(vmap.get(o.vehicle_id), v.lang)}</span>` : ''}${o.food ? html` <span class="cb-seller-tag">${icon('cookie')}${t(o.kitchen ? (`kit_${o.kitchen}` as Key) : 'kit_unpaid')}</span>` : ''}
         <p class="soft">${o.address}</p>
         <p class="soft">${o.deliver_on ? `${t('toDay')}: ${o.deliver_on}${o.deliver_time ? `, ${o.deliver_time}` : ''} · ` : ''}${t('rdTgItems', { n })} · ${t('deliveryFeeLbl')} ${money(v.lang, o.delivery_fee)}</p>
       </div><div class="u-stats">${o.rider_id ? html`<span><b>${names.get(o.rider_id) ?? '—'}</b> ${t('dispRider')}</span>` : ''}</div></div>
