@@ -18,7 +18,9 @@
     "glass": "node glass/build.ts",
     "backup": "node scripts/backup.ts",
     "check": "tsc --noEmit",
-    "test": "node --test test/*.test.ts"
+    "test": "node --test test/*.test.ts",
+    "map": "node map/build.ts",
+    "map:data": "sh map/data.sh"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
@@ -30,12 +32,15 @@
     "unpdf": "^3.1.0"
   },
   "devDependencies": {
+    "@types/leaflet": "^1.9.23",
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
     "esbuild": "^0.28.1",
     "gsap": "^3.15.1",
+    "leaflet": "^1.9.4",
     "preact": "^10.29.8",
+    "protomaps-leaflet": "^5.1.0",
     "supabase": "^3.7.0",
     "typescript": "^7.1.2"
   }

@@ -27,6 +27,7 @@ import { crumbs, crumbsLd, eyebrow, field, glass, heroImg, heroSmall, icon, loca
 import { filterQuery, grid, listing, searchBar } from '../views/shop.ts';
 import { can } from '../roles.ts';
 import { activeVehicles, vehicleName } from '../riders.ts';
+import { FRESH_MS, readPin } from '../geo.ts';
 
 export const pub = new Hono<Env>();
 
@@ -455,6 +456,14 @@ pub.get('/og/item/:file', async (c) => {
   if (!jpg) throw new HTTPException(404);
   return c.body(new Uint8Array(jpg), 200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=86400' });
 });
+/** Where the rider is, for the order's own page: only while it is on the way, only a fresh position (the order link is the key). */
+pub.get('/order/:key/where', async (c) => {
+  const o = await orderBy(c.req.param('key'));
+  if (!o) throw new HTTPException(404);
+  const r = o.status === 'confirmed' && o.picked_at && o.rider_id
+    ? await one<{ lat: number; lng: number }>('SELECT last_lat AS lat, last_lng AS lng FROM riders WHERE id = ? AND last_seen_at > ? AND last_lat IS NOT NULL', o.rider_id, Date.now() - FRESH_MS) : undefined;
+  return c.json({ rider: r ?? null, dest: o.lat != null && o.lng != null ? { lat: o.lat, lng: o.lng } : null }, 200, { 'Cache-Control': 'no-store' });
+});
 pub.get('/item/:slug', async (c) => {
   const slug = c.req.param('slug'), i = await anyItem(slug.slice(-12));
   if (!i || (i.hidden && !c.get('user'))) throw new HTTPException(404);
@@ -533,7 +542,7 @@ pub.post('/saved/:pid', async (c) => {
 });
 
 /** Ordering starts with an account, then the place for the news, then this form (delivery-only from Hawassa). */
-type OrderForm = { method: string; region: string; region_other: string; city: string; city_other: string; address: string; note: string; bank_id?: string; zone_id?: string; vehicle_id?: string; promo_code?: string; use_coins?: string };
+type OrderForm = { method: string; region: string; region_other: string; city: string; city_other: string; address: string; note: string; bank_id?: string; zone_id?: string; vehicle_id?: string; lat?: string; lng?: string; promo_code?: string; use_coins?: string };
 async function orderBox(c: C, total: number, bad: boolean, val: Partial<OrderForm>, e: Record<string, string>) {
   await ensureDefaultPaymentAccount();
   const v = view(c), { t, u } = v, who = c.get('account'), back = encodeURIComponent(u('/bag'));
@@ -595,6 +604,11 @@ async function orderBox(c: C, total: number, bad: boolean, val: Partial<OrderFor
   </div>
   ${zones.length ? html`<div class="field"><label for="f-zone">${t('deliveryZone')}</label><select id="f-zone" name="zone_id"><option value="">${t('choose')}</option>${zones.map((z) => html`<option value="${z.id}" ${String(z.id) === val.zone_id ? 'selected' : ''}>${v.lang === 'am' ? z.name_am || z.name_en : z.name_en} (+${money(v.lang, z.fee)})</option>`)}</select><p class="hint">${t('deliveryHint')}</p></div>` : html`<p class="hint co-fee-hint">${t('deliveryHint')}</p>`}
   ${vehicles.length > 1 ? html`<fieldset class="field co-vehicles"><legend>${t('vehPick')}</legend><div class="co-veh-row">${vehicles.map((x, n) => html`<label class="co-veh"><input type="radio" name="vehicle_id" value="${x.id}"${(val.vehicle_id ? String(x.id) === val.vehicle_id : n === 0) ? ' checked' : ''}><span><b>${vehicleName(x, v.lang)}</b><small>${x.fee ? `+${money(v.lang, x.fee)}` : t('vehNoExtra')}</small></span></label>`)}</div></fieldset>` : ''}
+  <fieldset class="field co-pin"><legend>${t('pinTitle')}</legend><p class="hint">${t('pinHint')}</p>
+    <input type="hidden" id="f-lat" name="lat" value="${val.lat ?? ''}"><input type="hidden" id="f-lng" name="lng" value="${val.lng ?? ''}">
+    <div class="co-map" data-map-pick data-lat="f-lat" data-lng="f-lng" data-done="${t('pinDone')}" data-outside="${t('pinOutside')}" data-finding="${t('pinFinding')}" data-denied="${t('pinDenied')}" role="application" aria-label="${t('pinTitle')}"></div>
+    <div class="co-pin-acts"><button type="button" class="btn" data-map-locate>${icon('pin')}<span>${t('pinLocate')}</span></button><button type="button" class="link" data-map-clear>${t('pinClear')}</button><span class="hint" data-map-status aria-live="polite"></span></div>
+  </fieldset>
   ${field(v, { name: 'address', label: t('address'), value: val.address, error: e.address, hint: t('addressHint'), required: true, attrs: 'autocomplete="street-address" maxlength="200"' })}
   ${banks.length ? html`<fieldset class="plainset"><legend>${t('payMethodPick')}</legend>
     <div class="bank-grid">${banks.map((b) => {
@@ -618,7 +632,7 @@ async function bagPage(c: C, val: Partial<OrderForm> = {}, e: Record<string, str
   const v = view(c), { t, u } = v, rows = await fillBag(c.get('bag')), bad = rows.some((r) => r.qty > r.left), total = totalOf(rows), who = c.get('account');
   const mine = who ? await ordersOf(who.id, 3) : [];
   if (rows.length !== c.get('bag').length) writeBag(c, rows);
-  return page(c, { title: t('yourBag'), path: '/bag', body: html`<div class="wrap page-top"><h1>${t('yourBag')}</h1>
+  return page(c, { title: t('yourBag'), path: '/bag', map: rows.length > 0, body: html`<div class="wrap page-top"><h1>${t('yourBag')}</h1>
 ${Object.keys(e).length ? html`<p class="alert" role="alert">${t(e.demo ? 'bagDemo' : e.bag ? 'bagChanged' : e.many ? 'errMany' : 'fixErrors')}</p>` : ''}
 ${mine.length ? html`<section class="box recent"><h2>${t('myOrders')}</h2><ul class="lines">${mine.map((o) => html`<li><a href="${u(`/order/${o.pid}`)}">${t('orderNo', { n: o.id })}</a><span>${t(stateKey(o))}</span></li>`)}</ul></section>` : ''}
 ${!rows.length ? html`<div class="empty"><p>${t('bagEmpty')}</p><a class="btn main" href="${u('/shop')}">${t('allItems')}</a></div>` : html`<div class="checkout"><div><ul class="mine">${rows.map((r) => html`<li>${r.item.photo ? html`<img src="/photo/${r.item.photo}-p.webp" width="96" height="120" alt="">` : html`<span class="ph"></span>`}
@@ -691,6 +705,8 @@ pub.post('/order', async (c) => {
     bank_id: str(f, 'bank_id', 12),
     zone_id: str(f, 'zone_id', 12),
     vehicle_id: str(f, 'vehicle_id', 12),
+    lat: str(f, 'lat', 14),
+    lng: str(f, 'lng', 14),
     promo_code: str(f, 'promo_code', 24).trim().toUpperCase(),
     use_coins: str(f, 'use_coins', 4),
   };
@@ -722,7 +738,7 @@ pub.post('/order', async (c) => {
   const chosenVehicle = vehicles.find((x) => String(x.id) === val.vehicle_id) ?? vehicles[0];
   // Orders that hold pieces are scarcer, so one person cannot empty the shop.
   limit(`hold:${clientIp(c)}`, 10, HOUR);
-  const r = await placeOrder({ pid: key, user_id: who.id, name: who.name, phone: who.phone, method: 'delivery', address: composed.formatted, note: clean(val.note), contact: who.contact, reach: who.reach, email: who.email, tg_chat: who.tg_chat, lang: v.lang, bank_id: chosenBank?.id ?? null, provider: chosenBank?.provider ?? 'telebirr', delivery_zone_id: chosenZone?.id ?? null, delivery_fee: (chosenZone?.fee ?? 0) + (chosenVehicle?.fee ?? 0), vehicle_id: chosenVehicle?.id ?? null, vehicle_fee: chosenVehicle?.fee ?? 0, promo_code: promoCode, promo_discount: promoDiscount, coins_used: coinsUsed, coin_discount: coinsUsed }, c.get('bag'), itemsTotal);
+  const r = await placeOrder({ pid: key, user_id: who.id, name: who.name, phone: who.phone, method: 'delivery', address: composed.formatted, note: clean(val.note), contact: who.contact, reach: who.reach, email: who.email, tg_chat: who.tg_chat, lang: v.lang, bank_id: chosenBank?.id ?? null, provider: chosenBank?.provider ?? 'telebirr', delivery_zone_id: chosenZone?.id ?? null, delivery_fee: (chosenZone?.fee ?? 0) + (chosenVehicle?.fee ?? 0), vehicle_id: chosenVehicle?.id ?? null, vehicle_fee: chosenVehicle?.fee ?? 0, ...(readPin(val.lat, val.lng) ?? {}), promo_code: promoCode, promo_discount: promoDiscount, coins_used: coinsUsed, coin_discount: coinsUsed }, c.get('bag'), itemsTotal);
   if (r !== 'ok') return bagPage(c, val, r === 'many' ? { many: 'x' } : r === 'demo' ? { demo: 'x' } : { bag: 'x' });
   const created = await orderBy(key);
   if (created && promoId) await consumePromo(promoId, who.id, created.id, promoDiscount).catch(() => {});
@@ -864,7 +880,8 @@ async function orderPage(c: C, o: Order, e: Record<string, string> = {}, txn = '
   const stepNum: 1 | 2 | 3 = due ? 1 : (o.status === 'confirmed' || o.status === 'done' ? 3 : 2);
   c.header('Referrer-Policy', 'same-origin');
   c.header('Cache-Control', 'no-store');
-  return page(c, { title: t('orderNo', { n: o.id }), path: `/order/${o.pid}`, refresh: o.status === 'new' && o.check_state === 'waiting', live: Object.keys(e).length ? undefined : [`/live/order/${o.pid}`, await orderMark(o.pid), 4], body: html`<div class="panel wide-panel order-shell" data-part>${eyebrow(t('orderNo', { n: o.id }))}
+  const tracking = o.status === 'confirmed' && o.picked_at > 0;
+  return page(c, { title: t('orderNo', { n: o.id }), path: `/order/${o.pid}`, map: tracking, refresh: o.status === 'new' && o.check_state === 'waiting', live: Object.keys(e).length ? undefined : [`/live/order/${o.pid}`, await orderMark(o.pid), 4], body: html`<div class="panel wide-panel order-shell" data-part>${eyebrow(t('orderNo', { n: o.id }))}
 <div class="order-hero-head">
   <div>
     <h1>${due ? t('payHead') : st}</h1>
@@ -899,6 +916,7 @@ ${o.contact === 'telegram' && open ? (o.tg_chat !== null ? html`<p class="notice
   ${orderBreakdown(v, o, lines)}
   ${o.method === 'delivery' && !o.delivery_fee ? html`<p class="hint">${t('deliveryHint')}</p>` : ''}
 </div>
+${tracking ? html`<div class="pay-card ord-track-card"><b>${t('trackTitle')}</b><div class="ord-track" data-map-track data-src="${u(`/order/${o.pid}/where`)}" role="img" aria-label="${t('trackTitle')}"></div><p class="hint">${t('trackHint')}</p></div>` : ''}
 <div class="pay-card ord-timeline-card">
   <h2 class="pay-step-head">${t('ordHistory')}</h2>
   <ol class="ord-timeline">

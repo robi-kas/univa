@@ -414,6 +414,52 @@ test('rider pay: earned on delivery, paid by finance, never more than owed, and 
   assert.equal(await bal(), 10);
   assert.match((await get('/owner/payouts', { cookie: fin })).text, /Pay Rider/);
 });
+test('maps: checkout pins, live rider location from Telegram, tracking only while on the way, pickup point', async () => {
+  assert.match((await get('/')).headers.get('permissions-policy') ?? '', /geolocation=\(self\)/, 'location for our own pages only');
+  const dm = await staff('0911600601', ['delivery']), sup = await staff('0911600602', ['support']);
+  const i = await add2();
+  // Pins: stored when inside the area, ignored outside or when junk.
+  const a = await paying(i.pid, 1, { lat: '7.05123', lng: '38.49511' }), b = await paying(i.pid, 1, { lat: '9.03', lng: '38.74' }), d = await paying(i.pid, 1, { lat: '7.05; DROP', lng: 'x' });
+  assert.deepEqual([(await by(a)).lat, (await by(a)).lng], [7.05123, 38.49511]);
+  assert.deepEqual([(await by(b)).lat, (await by(d)).lat], [null, null], 'Addis is outside the area; junk is no pin');
+  // Pickup point: delivery team only, inside the area.
+  assert.equal((await post('/owner/riders/pickup', { cookie: sup, body: { lat: '7.05', lng: '38.48' } })).status, 404);
+  assert.equal((await post('/owner/riders/pickup', { cookie: dm, body: { lat: '1', lng: '1' } })).loc, '/owner/riders?ok=pinBad#pickup');
+  assert.equal((await post('/owner/riders/pickup', { cookie: dm, body: { lat: '7.0504', lng: '38.4955' } })).loc, '/owner/riders?ok=changed#pickup');
+  // A rider shares live location in Telegram: saved only for active riders.
+  await post('/owner/riders/add', { cookie: dm, body: { name: 'Map Rider', phone: '0911600611', password: 'rider-pass-0611', confirm: PW } });
+  const rid = (await row("SELECT r.id FROM riders r JOIN users u ON u.id = r.user_id WHERE u.phone = '+251911600611'")).id as number;
+  await run("UPDATE users SET tg_chat = 6611 WHERE phone = '+251911600611'");
+  const token = '12345:' + 'M'.repeat(35);
+  writeFileSync(`${dir}/telegram.json`, JSON.stringify({ token, chat: 7, bot: 'medeb_bot', since: Date.now() }), { mode: 0o600 });
+  const loc = (chat: number, lat: number, lng: number, edited = false) => chats.push({ update_id: Date.now() + Math.random(), [edited ? 'edited_message' : 'message']: { location: { latitude: lat, longitude: lng, live_period: 3600 }, chat: { id: chat, type: 'private' }, from: { id: chat } } });
+  loc(6611, 7.06, 38.47); loc(9999, 7.06, 38.47);
+  await until(async () => (await row('SELECT last_lat FROM riders WHERE id = ?', rid)).last_lat === 7.06);
+  await until(() => told.some((x) => JSON.parse(x.body).chat_id === 6611));
+  assert.ok(!told.some((x) => JSON.parse(x.body).chat_id === 9999), 'strangers get nothing and are not saved');
+  const n = told.length; loc(6611, 7.055, 38.48, true);
+  await until(async () => (await row('SELECT last_lat FROM riders WHERE id = ?', rid)).last_lat === 7.055);
+  await new Promise((r) => setTimeout(r, 400)); assert.equal(told.length, n, 'moving updates get no reply');
+  loc(6611, 51.5, -0.12, true); await new Promise((r) => setTimeout(r, 600));
+  assert.equal((await row('SELECT last_lat FROM riders WHERE id = ?', rid)).last_lat, 7.055, 'a point outside Ethiopia is not kept');
+  rmSync(`${dir}/telegram.json`); told.splice(0); // later tests start with no Telegram messages
+  // Tracking: nothing until picked up; then the rider's fresh position and the pin.
+  await move(a, 'new', 'confirmed'); await post(`/owner/dispatch/${a}/assign`, { cookie: dm, body: { rider: String(rid) } });
+  assert.deepEqual(JSON.parse((await get(`/order/${a}/where`)).text), { rider: null, dest: { lat: 7.05123, lng: 38.49511 } });
+  assert.ok(!(await get(`/order/${a}`)).text.includes('data-map-track'));
+  const rc = sid(await post('/sign-in', { body: { id: '0911600611', password: 'rider-pass-0611' } }));
+  await post(`/rider/${a}/picked`, { cookie: rc });
+  assert.ok((await get(`/order/${a}`)).text.includes('data-map-track'));
+  assert.deepEqual(JSON.parse((await get(`/order/${a}/where`)).text).rider, { lat: 7.055, lng: 38.48 });
+  assert.ok((await get('/rider', { cookie: rc })).text.includes('google.com/maps/dir/?api=1&amp;destination=7.05123,38.49511'), 'route to the pin');
+  await run('UPDATE riders SET last_seen_at = 1 WHERE id = ?', rid);
+  assert.equal(JSON.parse((await get(`/order/${a}/where`)).text).rider, null, 'an old position is not shown');
+  assert.match((await get('/owner/dispatch', { cookie: dm })).text, /data-map-points/);
+  assert.equal((await get(`/order/${randomId(22)}/where`)).status, 404);
+  // The map file answers ranges.
+  const r = await get('/map/hawassa.pmtiles', { headers: { range: 'bytes=0-15' } });
+  assert.ok(r.status === 206 || r.status === 404, String(r.status));
+});
 let itemsStaff = '';
 /** Adds a product with its own product manager, so busy tests do not use up the main account's 120 admin actions a minute. */
 const add2 = async () => add({ s0: '9' }, itemsStaff ||= await staff('0911777003', ['product']));

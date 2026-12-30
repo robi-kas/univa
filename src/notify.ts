@@ -353,7 +353,8 @@ export async function tellCustomers(): Promise<void> {
   } catch (e) { console.error(new Date().toISOString(), 'telling customers failed', e); } finally { telling = false; }
 }
 
-type Update = { update_id: number; message?: { text?: string; contact?: { phone_number?: string; user_id?: number }; from?: { id: number }; chat?: { id: number; type: string } } };
+type Msg = { text?: string; contact?: { phone_number?: string; user_id?: number }; location?: { latitude: number; longitude: number; live_period?: number }; from?: { id: number }; chat?: { id: number; type: string } };
+type Update = { update_id: number; message?: Msg; edited_message?: Msg };
 async function forgetChat(chat: number) {
   await run('UPDATE orders SET tg_chat = NULL WHERE tg_chat = ?', chat);
   await run('UPDATE users SET tg_chat = NULL WHERE tg_chat = ?', chat);
@@ -362,7 +363,19 @@ async function forgetChat(chat: number) {
  * Pressing Start sends a secret code. The one from the account page links this chat to the account, so every order of that person arrives here.
  * The one from an order page links only that order. Each works once.
  */
+/** Saves where an active rider is, only inside Ethiopia; anyone else's location is ignored. */
+async function riderSeen(chat: number, lat: number, lng: number) {
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 3 || lat > 15 || lng < 33 || lng > 48) return false;
+  return (await run("UPDATE riders r SET last_lat = ?, last_lng = ?, last_seen_at = ? FROM users u WHERE u.id = r.user_id AND u.tg_chat = ? AND u.role = 'rider' AND r.status = 'active'", lat, lng, Date.now(), chat)).changes > 0;
+}
 export async function onMessage(x: Update): Promise<{ chat: number; text: string; reply_markup?: object } | null> {
+  // A rider sharing their (live) location: Telegram sends the first point as a message and every move as an edit.
+  const where = (x.message ?? x.edited_message)?.location, from = (x.message ?? x.edited_message)?.chat;
+  if (where && from?.type === 'private') {
+    const saved = await riderSeen(from.id, where.latitude, where.longitude);
+    return saved && x.message && allow(`tg-loc:${from.id}`, 6, HOUR) ? { chat: from.id, text: `📍 <b>${escTg(t('en', 'rdTgLocOk'))}</b>` } : null;
+  }
+  if (x.edited_message) return null;
   const chat = x.message?.chat;
   if (chat?.type !== 'private' || !allow(`tg:${chat.id}`, 20, HOUR)) return null;
   // Free Telegram phone verification: when a linked user taps "Share phone number", verify ownership!
@@ -439,7 +452,7 @@ async function listen() {
     if (!l) { await sleep(5000); continue; }
     if (l.token !== token) { token = l.token; offset = 0; }
     try {
-      const got = await telegram<Update[]>(token, 'getUpdates', { offset, timeout: 25, allowed_updates: ['message'] }, 35);
+      const got = await telegram<Update[]>(token, 'getUpdates', { offset, timeout: 25, allowed_updates: ['message', 'edited_message'] }, 35);
       for (const x of Array.isArray(got) ? got : []) {
         offset = x.update_id + 1;
         const reply = await onMessage(x);

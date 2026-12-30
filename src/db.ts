@@ -542,6 +542,12 @@ ALTER TABLE orders ADD COLUMN IF NOT EXISTS assigned_at BIGINT NOT NULL DEFAULT 
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS picked_at BIGINT NOT NULL DEFAULT 0;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivered_at BIGINT NOT NULL DEFAULT 0;
 CREATE INDEX IF NOT EXISTS orders_rider ON orders(rider_id, status) WHERE rider_id IS NOT NULL;
+-- Map: where a rider last was (Telegram live location), where the customer dropped their pin, and where the shop is (settings shop_lat/shop_lng).
+ALTER TABLE riders ADD COLUMN IF NOT EXISTS last_lat DOUBLE PRECISION;
+ALTER TABLE riders ADD COLUMN IF NOT EXISTS last_lng DOUBLE PRECISION;
+ALTER TABLE riders ADD COLUMN IF NOT EXISTS last_seen_at BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS lat DOUBLE PRECISION;
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS lng DOUBLE PRECISION;
 -- The vehicle the customer chose, and its extra fee (already included in delivery_fee).
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS vehicle_id INTEGER REFERENCES delivery_vehicles(id) ON DELETE SET NULL;
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS vehicle_fee INTEGER NOT NULL DEFAULT 0;

@@ -13,7 +13,7 @@ import { localPhone, settings, type Settings } from '../shop.ts';
 
 export type Html = ReturnType<typeof html>;
 const version = (f: string) => `/${f}?v=${createHash('sha256').update(readFileSync(`${config.root}/public/${f}`)).digest('hex').slice(0, 10)}`;
-const css = version('style.css'), js = version('app.js'), gsapJs = version('gsap.min.js');
+const css = version('style.css'), js = version('app.js'), gsapJs = version('gsap.min.js'), mapJs = version('map.js'), mapCss = version('leaflet.css');
 const logoBlack = version('univa_logo_black.svg'), logoWhite = version('univa_logo_white.svg');
 const favSvg = version('icon.svg'), favApple = version('icon-180.png'), ogPng = version('og.png');
 export const verifiedBadgeUrl = version('verified-badge.webp');
@@ -134,9 +134,11 @@ export type Page = {
   live?: [string, string, number];
   /** For browsers without scripts. */
   refresh?: boolean;
+  /** The page shows a map: load the (self-hosted) map code and its stylesheet. */
+  map?: boolean;
 };
 
-const PRIVATE_PATH = /^\/(?:owner|account|order|ticket|sign-in|sign-up|welcome|forgot|reset|bag|rewards)(?:\/|$)/;
+const PRIVATE_PATH = /^\/(?:owner|seller|rider|account|order|ticket|sign-in|sign-up|welcome|forgot|reset|bag|rewards)(?:\/|$)/;
 const inferImageType = (src: string) => (/\.jpe?g(?:[?#]|$)/i.test(src) ? 'image/jpeg' : /\.webp(?:[?#]|$)/i.test(src) ? 'image/webp' : /\.png(?:[?#]|$)/i.test(src) ? 'image/png' : '');
 
 export async function page(c: C, p: Page, status: 200 | 400 | 401 | 403 | 404 | 413 | 429 | 500 | 503 = 200) {
@@ -230,10 +232,12 @@ ${desc ? html`<meta name="twitter:description" content="${desc}">` : ''}
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="preload" href="/fonts/${lang === 'am' ? 'noto-sans-ethiopic-ethiopic' : 'sora-latin'}-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 ${lang === 'am' ? '' : html`<link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>`}
-<link rel="stylesheet" href="${css}">
+<link rel="stylesheet" href="${css}">${p.map ? html`
+<link rel="stylesheet" href="${mapCss}">` : ''}
 ${p.refresh ? html`<noscript><meta http-equiv="refresh" content="5"></noscript>` : ''}
 <script src="${gsapJs}" defer></script>
-<script src="${js}" defer></script>
+<script src="${js}" defer></script>${p.map ? html`
+<script src="${mapJs}" defer></script>` : ''}
 ${(p.ld ?? []).map((o) => html`<script type="application/ld+json">${jsonLd(o)}</script>`)}
 </head>
 <body class="${isOwnerArea ? 'is-owner-app' : ''}">

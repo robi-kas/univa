@@ -14,6 +14,7 @@ import { riderBalanceOf } from '../money.ts';
 import { MIN, limit } from '../security.ts';
 import { icon, localPhone, page, view } from '../views/layout.ts';
 import { portalNav } from '../views/portal.ts';
+import { FRESH_MS, mapsTo } from '../geo.ts';
 
 export const rider = new Hono<Env>();
 rider.use('/rider', needAccount);
@@ -31,7 +32,6 @@ async function self(c: C): Promise<Rider> {
 }
 const nav = (c: C, on: string) => portalNav(c, { on, items: [{ p: '/rider', k: 'rdToday', ico: 'box' }, { p: '/rider/history', k: 'rdHistory', ico: 'clock' }], home: '/rider', title: 'rdHome', role: 'rdRole' });
 const earned = (o: Pick<Order, 'delivery_fee' | 'rider_share_bp'>) => Math.round((o.delivery_fee * o.rider_share_bp) / 10_000);
-const mapsLink = (address: string) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
 
 rider.get('/rider', async (c) => {
   const r = await self(c), v = view(c), { t, u } = v;
@@ -39,6 +39,7 @@ rider.get('/rider', async (c) => {
   const lines = await linesOfAll(orders.map((o) => o.id));
   return page(c, { title: t('rdToday'), path: '/rider', body: html`<div class="wrap">${nav(c, '/rider')}
     <div class="dash-page-head"><div><h1>${t('rdToday')}</h1><p class="soft">${t(r.status === 'paused' ? 'rdPausedNote' : 'rdTodaySub')}</p></div></div>
+    <p class="cb-viewonly" role="note">${icon('pin')}<span>${r.last_seen_at > Date.now() - FRESH_MS ? t('rdLocLive', { n: ago(v.lang, r.last_seen_at) }) : t('rdLocHow')}</span></p>
     ${orders.length ? html`<ul class="u-list">${orders.map((o) => html`<li class="u-card cb-rd-card">
       <div class="u-card-top"><div>
         <b class="u-name-line">${t('orderNo', { n: o.id })} · ${o.name}</b>
@@ -50,7 +51,7 @@ rider.get('/rider', async (c) => {
       <ul class="lines">${(lines.get(o.id) ?? []).map((l) => html`<li><span>${l.qty}× ${l.title} <small class="soft">${sizeName(v.lang, l.size)}</small></span></li>`)}</ul>
       <div class="u-acts"><div class="u-acts-end">
         <a class="btn" href="tel:${o.phone}">${icon('phone')}<span>${localPhone(o.phone)}</span></a>
-        <a class="btn" href="${mapsLink(o.address)}" target="_blank" rel="noopener noreferrer">${icon('pin')}<span>${t('rdMaps')}</span></a>
+        <a class="btn" href="${mapsTo(o)}" target="_blank" rel="noopener noreferrer">${icon('pin')}<span>${t('rdMaps')}</span></a>
         ${o.picked_at
           ? html`<form method="post" action="${u(`/rider/${o.pid}/delivered`)}" data-confirm="${t('rdDeliveredAsk', { n: o.id })}"><button class="btn main">${icon('check')}<span>${t('rdDelivered')}</span></button></form>`
           : html`<form method="post" action="${u(`/rider/${o.pid}/picked`)}"><button class="btn main">${icon('box')}<span>${t('rdPicked')}</span></button></form>`}

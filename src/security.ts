@@ -25,7 +25,8 @@ export const headers: MiddlewareHandler<Env> = async (c, next) => {
   h.set('Content-Security-Policy', CSP);
   h.set('X-Content-Type-Options', 'nosniff');
   if (!h.has('Referrer-Policy')) h.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-  h.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+  // Location only for UNIVA's own pages (checkout pin, rider tools); never for sites that embed it.
+  h.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(self), payment=()');
   h.set('Cross-Origin-Opener-Policy', 'same-origin');
   const isPublicMedia = /^\/(?:og\.png|og\/|photo\/|brand\/|avatar\/|icon)/.test(c.req.path);
   h.set('Cross-Origin-Resource-Policy', isPublicMedia ? 'cross-origin' : 'same-origin');

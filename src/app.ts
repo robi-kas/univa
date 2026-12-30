@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -72,6 +73,18 @@ app.get('/brand/:file', async (c) => {
     'Accept-Ranges': contentType.startsWith('video/') ? 'bytes' : 'none',
     'Cache-Control': 'public, max-age=86400',
   });
+});
+/** Our own map tiles (OpenStreetMap data for the delivery area, built by `npm run map:data`). Read in pieces, so ranges are answered. */
+let tiles: Buffer | null | undefined;
+app.get('/map/hawassa.pmtiles', async (c) => {
+  if (tiles === undefined) tiles = await readFile(`${config.root}/public/map/hawassa.pmtiles`).catch(() => null);
+  if (!tiles) throw new HTTPException(404);
+  const total = tiles.length, m = /^bytes=(\d+)-(\d*)$/.exec(c.req.header('range') ?? '');
+  const head = { 'Content-Type': 'application/vnd.pmtiles', 'Accept-Ranges': 'bytes', 'Cache-Control': 'public, max-age=604800' };
+  if (!m) return c.body(new Uint8Array(tiles), 200, { ...head, 'Content-Length': String(total) });
+  const start = Number(m[1]), end = Math.min(m[2] ? Number(m[2]) : total - 1, total - 1, start + 4 * 1024 * 1024);
+  if (start >= total || start > end) return c.body(null, 416, { 'Content-Range': `bytes */${total}` });
+  return c.body(new Uint8Array(tiles.subarray(start, end + 1)), 206, { ...head, 'Content-Range': `bytes ${start}-${end}/${total}`, 'Content-Length': String(end - start + 1) });
 });
 app.get('/avatar/:file', async (c) => {
   const data = await readAvatar(c.req.param('file'));

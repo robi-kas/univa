@@ -3,13 +3,14 @@ import { config } from './config.ts';
 import { all, one, run, tx } from './db.ts';
 import { t, type Lang } from './i18n.ts';
 import { escTg, readLink, sendTgHtml } from './notify.ts';
+import { FRESH_MS, km } from './geo.ts';
 
 /** Vehicles are managed by the delivery team; customers choose one at checkout and pay its extra fee. */
 export type Vehicle = { id: number; key: string; name_en: string; name_am: string; fee: number; active: number; pos: number };
 export const allVehicles = () => all<Vehicle>('SELECT * FROM delivery_vehicles ORDER BY pos, id');
 export const activeVehicles = () => all<Vehicle>('SELECT * FROM delivery_vehicles WHERE active = 1 ORDER BY pos, id');
 export const vehicleName = (v: Pick<Vehicle, 'name_en' | 'name_am'> | undefined, lang: Lang) => (v ? (lang === 'am' && v.name_am ? v.name_am : v.name_en) : '—');
-export type Rider = { id: number; user_id: number; vehicle_id: number; status: 'active' | 'paused' | 'removed'; share_bp: number; note: string; created_by: number | null; created_at: number };
+export type Rider = { id: number; user_id: number; vehicle_id: number; last_lat: number | null; last_lng: number | null; last_seen_at: number; status: 'active' | 'paused' | 'removed'; share_bp: number; note: string; created_by: number | null; created_at: number };
 export type RiderRow = Rider & { name: string; phone: string; tg_chat: number | null; load: number; done_today: number; last_delivered: number };
 /** The default share of the delivery fee a rider earns (8000 = 80%). */
 export const DEFAULT_SHARE_BP = 8000;
@@ -28,10 +29,13 @@ export const riderBoard = () => all<RiderRow>(
  * Who should take the next order: an active rider with the fewest open deliveries; on a tie, the one waiting longest since
  * their last delivery, so work is spread fairly. Distance to the pickup joins this score once riders share their location.
  */
-export const suggestRider = (rows: RiderRow[], vehicleId?: number | null) => {
+export const suggestRider = (rows: RiderRow[], vehicleId?: number | null, pickup?: { lat: number; lng: number } | null) => {
   const active = rows.filter((r) => r.status === 'active'), fit = vehicleId ? active.filter((r) => r.vehicle_id === vehicleId) : active;
-  // The vehicle the customer chose comes first; if nobody has it, anyone active.
-  return (fit.length ? fit : active).sort((a, b) => a.load - b.load || a.last_delivered - b.last_delivered)[0];
+  // How far from the pickup point, for riders whose live location is fresh; unknown counts as far away.
+  const away = (r: RiderRow) => (pickup && r.last_lat != null && r.last_lng != null && r.last_seen_at > Date.now() - FRESH_MS ? km({ lat: r.last_lat, lng: r.last_lng }, pickup) : Infinity);
+  // The vehicle the customer chose comes first (if nobody has it, anyone active); then the fewest open deliveries,
+  // then the nearest to the pickup (in whole kilometres, so a few metres never beat fairness), then whoever waited longest.
+  return (fit.length ? fit : active).sort((a, b) => a.load - b.load || Math.floor(away(a)) - Math.floor(away(b)) || (away(a) === away(b) ? 0 : away(a) - away(b)) || a.last_delivered - b.last_delivered)[0];
 };
 
 /** Give a paid, not yet picked-up order to an active rider. Their share is copied onto the order now. */
@@ -57,4 +61,11 @@ export async function tellRider(orderId: number, lang: Lang = 'en') {
   if (!o?.tg_chat) return;
   const text = `🛵 <b>${escTg(t(lang, 'rdTgNew', { n: o.id }))}</b>\n<blockquote>${escTg(o.address)}${o.deliver_on ? `\n${escTg(t(lang, 'toDay'))}: ${escTg(o.deliver_on)}` : ''}\n${escTg(t(lang, 'rdTgItems', { n: o.n }))}</blockquote>`;
   await sendTgHtml(link.token, o.tg_chat, text, { reply_markup: { inline_keyboard: [[{ text: t(lang, 'rdTgOpen'), url: `${config.origin}/rider` }]] } }).catch(() => {});
+}
+
+/** Where riders collect orders (set on the Riders page); none until it is set. */
+export async function shopPoint(): Promise<{ lat: number; lng: number } | null> {
+  const rows = await all<{ key: string; value: string }>("SELECT key, value FROM settings WHERE key IN ('shop_lat', 'shop_lng')");
+  const lat = Number(rows.find((r) => r.key === 'shop_lat')?.value), lng = Number(rows.find((r) => r.key === 'shop_lng')?.value);
+  return rows.length === 2 && Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null;
 }

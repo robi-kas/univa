@@ -26,7 +26,8 @@ import { HELP } from '../views/help.ts';
 import { STAFF_ROLES, can, canOpen, guard, isStaffRole, type Perm, type StaffRole } from '../roles.ts';
 import { MERCHANT_STATUSES, merchantById, merchantNames, setMerchantStatus, type Merchant, type MerchantStatus } from '../merchants.ts';
 import { balances, recordPayout, recordRiderPayout, reverseSales, riderBalances } from '../money.ts';
-import { DEFAULT_SHARE_BP, activeVehicles, allVehicles, assignRider, riderBoard, riderById, suggestRider, tellRider, unassignRider, vehicleName } from '../riders.ts';
+import { FRESH_MS, km, readPin } from '../geo.ts';
+import { DEFAULT_SHARE_BP, shopPoint, activeVehicles, allVehicles, assignRider, riderBoard, riderById, suggestRider, tellRider, unassignRider, vehicleName } from '../riders.ts';
 
 /** Everything the shop does. Staff accounts are made on the command line only: signing up on the site never gives access here. */
 export const owner = new Hono<Env>();
@@ -2506,8 +2507,13 @@ owner.post('/owner/payouts/:id{\\d+}', async (c) => {
 
 /* ---------- Delivery: dispatch board and riders ---------- */
 owner.get('/owner/dispatch', async (c) => {
-  const v = view(c), { t, u } = v, board = await riderBoard(), edit = can(c, 'delivery.edit'), vmap = new Map((await allVehicles()).map((x) => [x.id, x]));
+  const v = view(c), { t, u } = v, board = await riderBoard(), edit = can(c, 'delivery.edit'), vmap = new Map((await allVehicles()).map((x) => [x.id, x])), pickup = await shopPoint();
   const orders = await all<Order>("SELECT * FROM orders WHERE status = 'confirmed' ORDER BY (rider_id IS NULL) DESC, deliver_on = '', deliver_on, created_at LIMIT 300");
+  const now = Date.now(), pts = [
+    ...(pickup ? [{ kind: 'shop', ...pickup, label: t('pickupPoint') }] : []),
+    ...orders.filter((o) => o.lat != null && o.lng != null).map((o) => ({ kind: 'order', lat: o.lat!, lng: o.lng!, label: `${t('orderNo', { n: o.id })} · ${o.name}` })),
+    ...board.filter((r) => r.last_lat != null && r.last_lng != null && r.last_seen_at > now - FRESH_MS).map((r) => ({ kind: 'rider', lat: r.last_lat!, lng: r.last_lng!, label: r.name })),
+  ];
   const lines = await linesOfAll(orders.map((o) => o.id)), names = new Map(board.map((r) => [r.id, r.name]));
   const waiting = orders.filter((o) => !o.rider_id).length;
   const body = html`<div class="wrap cb-dash">${tabs(c, '/owner/dispatch')}
@@ -2517,7 +2523,11 @@ owner.get('/owner/dispatch', async (c) => {
       <article class="cb-tile cb-mint cb-in"><h2 class="cb-tile-h">${t('dispOut')}</h2><p class="cb-fig">${orders.length - waiting}</p></article>
       <article class="cb-tile cb-lemon cb-in"><h2 class="cb-tile-h">${t('dispRidersOn')}</h2><p class="cb-fig">${board.filter((r) => r.status === 'active').length}</p></article>
     </section>
-    ${orders.length ? html`<ul class="u-list">${orders.map((o) => { const n = (lines.get(o.id) ?? []).reduce((s2, l) => s2 + l.qty, 0), best = suggestRider(board, o.vehicle_id); return html`<li class="u-card">
+    <section class="cms-card cb-map-card"><div class="section-heading"><h2>${t('dispMap')}</h2><span class="soft">${t('dispMapKey')}</span></div>
+      <div class="cb-map" data-map-points data-points="${JSON.stringify(pts)}" role="img" aria-label="${t('dispMap')}"></div>
+      ${pickup ? '' : html`<p class="soft">${t('pickupMissing')}</p>`}
+    </section>
+    ${orders.length ? html`<ul class="u-list">${orders.map((o) => { const n = (lines.get(o.id) ?? []).reduce((s2, l) => s2 + l.qty, 0), best = suggestRider(board, o.vehicle_id, pickup); return html`<li class="u-card">
       <div class="u-card-top"><div>
         <b class="u-name-line">${t('orderNo', { n: o.id })} · ${o.name}</b>
         <span class="st ${o.picked_at ? 'confirmed' : 'new'}">${t(!o.rider_id ? 'dispNoRider' : o.picked_at ? 'rdOnTheWay' : 'rdToPick')}</span>${o.vehicle_id ? html` <span class="cb-seller-tag">${vehicleName(vmap.get(o.vehicle_id), v.lang)}</span>` : ''}
@@ -2526,14 +2536,14 @@ owner.get('/owner/dispatch', async (c) => {
       </div><div class="u-stats">${o.rider_id ? html`<span><b>${names.get(o.rider_id) ?? '—'}</b> ${t('dispRider')}</span>` : ''}</div></div>
       ${edit && !o.picked_at ? html`<div class="u-acts"><div class="u-acts-end">
         <form method="post" action="${u(`/owner/dispatch/${o.pid}/assign`)}" class="cb-merch-act">
-          <select name="rider" aria-label="${t('dispRider')}" required>${board.filter((r) => r.status === 'active').map((r) => html`<option value="${r.id}"${(o.rider_id ?? best?.id) === r.id ? ' selected' : ''}>${r.name} · ${vehicleName(vmap.get(r.vehicle_id), v.lang)} · ${t('dispLoad', { n: r.load })}${r.id === best?.id ? ` · ${t('dispSuggested')}` : ''}${r.tg_chat ? '' : ` · ${t('dispNoTg')}`}</option>`)}</select>
+          <select name="rider" aria-label="${t('dispRider')}" required>${board.filter((r) => r.status === 'active').map((r) => html`<option value="${r.id}"${(o.rider_id ?? best?.id) === r.id ? ' selected' : ''}>${r.name} · ${vehicleName(vmap.get(r.vehicle_id), v.lang)} · ${t('dispLoad', { n: r.load })}${pickup && r.last_lat != null && r.last_lng != null && r.last_seen_at > now - FRESH_MS ? ` · ${km({ lat: r.last_lat, lng: r.last_lng }, pickup).toFixed(1)} km` : ''}${r.id === best?.id ? ` · ${t('dispSuggested')}` : ''}${r.tg_chat ? '' : ` · ${t('dispNoTg')}`}</option>`)}</select>
           <button class="btn main">${t(o.rider_id ? 'dispReassign' : 'dispAssign')}</button>
         </form>
         ${o.rider_id ? html`<form method="post" action="${u(`/owner/dispatch/${o.pid}/unassign`)}"><button class="btn">${t('dispUnassign')}</button></form>` : ''}
       </div></div>` : ''}
     </li>`; })}</ul>` : html`<p class="empty">${t('dispNone')}</p>`}
   </div>`;
-  return page(c, { title: t('dispTab'), path: '/owner/dispatch', body });
+  return page(c, { title: t('dispTab'), path: '/owner/dispatch', map: true, body });
 });
 owner.post('/owner/dispatch/:pid/:act{assign|unassign}', async (c) => {
   const o = await orderBy(c.req.param('pid')), f = await c.req.formData();
@@ -2551,7 +2561,7 @@ owner.post('/owner/dispatch/:pid/:act{assign|unassign}', async (c) => {
 });
 
 owner.get('/owner/riders', async (c) => {
-  const v = view(c), { t, u } = v, board = await riderBoard(), edit = can(c, 'delivery.edit'), vehicles = await allVehicles(), vmap = new Map(vehicles.map((x) => [x.id, x]));
+  const v = view(c), { t, u } = v, board = await riderBoard(), edit = can(c, 'delivery.edit'), vehicles = await allVehicles(), vmap = new Map(vehicles.map((x) => [x.id, x])), pickup = await shopPoint();
   const vehicleOpts = vehicles.filter((x) => x.active).map((x) => [String(x.id), vehicleName(x, v.lang)] as [string, string]);
   const body = html`<div class="wrap">${tabs(c, '/owner/riders')}
     <div class="dash-page-head"><div><h1>${t('ridersTab')}</h1><p class="soft">${t('ridersSub', { n: (DEFAULT_SHARE_BP / 100).toString() })}</p></div></div>
@@ -2585,6 +2595,14 @@ owner.get('/owner/riders', async (c) => {
         <form method="post" action="${u(`/owner/riders/${r.id}/remove`)}" data-confirm="${t('teamRemoveAsk', { n: r.name })}"><button class="btn danger">${t('riderRemove')}</button></form>
       </div></div>` : ''}
     </li>`)}</ul>` : html`<p class="empty">${t('ridersNone')}</p>`}
+    <section class="cms-card" id="pickup"><div class="section-heading"><h2>${t('pickupPoint')}</h2></div><p class="soft">${t('pickupSub')}</p>
+      ${edit ? html`<form method="post" action="${u('/owner/riders/pickup')}" class="stack">
+        <input type="hidden" id="pk-lat" name="lat" value="${pickup?.lat ?? ''}"><input type="hidden" id="pk-lng" name="lng" value="${pickup?.lng ?? ''}">
+        <div class="cb-map" data-map-pick data-lat="pk-lat" data-lng="pk-lng" data-done="${t('pinDone')}" data-outside="${t('pinOutside')}" data-finding="${t('pinFinding')}" data-denied="${t('pinDenied')}" role="application" aria-label="${t('pickupPoint')}"></div>
+        <div class="co-pin-acts"><button type="button" class="btn" data-map-locate>${icon('pin')}<span>${t('pinLocate')}</span></button><span class="soft" data-map-status aria-live="polite"></span></div>
+        <button class="btn main">${t('saveChanges')}</button>
+      </form>` : html`<p>${pickup ? `${pickup.lat}, ${pickup.lng}` : '—'}</p>`}
+    </section>
     <section class="cms-card" id="vehicles"><div class="section-heading"><h2>${t('vehTitle')}</h2></div><p class="soft">${t('vehSub')}</p>
       <ul class="u-list cb-veh-list">${vehicles.map((x) => html`<li class="cb-veh">
         <b>${vehicleName(x, v.lang)}</b><span class="st ${x.active ? 'confirmed' : 'cancelled'}">${t(x.active ? 'riderActive' : 'riderPaused')}</span><span class="soft">+${money(v.lang, x.fee)}</span>
@@ -2607,7 +2625,7 @@ owner.get('/owner/riders', async (c) => {
       </details>` : ''}
     </section>
   </div>`;
-  return page(c, { title: t('ridersTab'), path: '/owner/riders', body });
+  return page(c, { title: t('ridersTab'), path: '/owner/riders', map: edit, body });
 });
 const ridersBack = (c: C, ok: string) => c.redirect(view(c).u(`/owner/riders?ok=${ok}`), 303);
 /** The chosen active vehicle, or the first active one. */
@@ -2647,6 +2665,13 @@ owner.post('/owner/riders/promote', async (c) => {
   await endSessions(target.id);
   await logAudit(c, 'rider.promote', `user:${target.id}`, target.name);
   return ridersBack(c, 'riderAdded');
+});
+owner.post('/owner/riders/pickup', async (c) => {
+  const f = await c.req.formData(), p = readPin(str(f, 'lat', 14), str(f, 'lng', 14));
+  if (!p) return c.redirect(view(c).u('/owner/riders?ok=pinBad#pickup'), 303);
+  await tx(async () => { await run("INSERT INTO settings (key, value) VALUES ('shop_lat', ?), ('shop_lng', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", String(p.lat), String(p.lng)); });
+  await logAudit(c, 'delivery.pickup', 'settings', `${p.lat}, ${p.lng}`);
+  return c.redirect(view(c).u('/owner/riders?ok=changed#pickup'), 303);
 });
 /** Vehicles: a name in both languages, an extra fee, shown or not, and their order at checkout. They are switched off, never deleted. */
 function readVehicle(f: FormData) {
