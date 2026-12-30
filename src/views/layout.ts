@@ -165,7 +165,8 @@ export async function page(c: C, p: Page, status: 200 | 400 | 401 | 403 | 404 | 
   const theme = getCookie(c, 'theme') === 'dark' ? 'dark' : 'light';
   const isDark = theme === 'dark';
   const hasConsent = !!getCookie(c, 'consent');
-  const isOwnerArea = p.path === '/owner' || p.path.startsWith('/owner/');
+  // The shop's admin and the merchants' /seller portal share the admin look.
+  const isOwnerArea = p.path === '/owner' || p.path.startsWith('/owner/') || p.path === '/seller' || p.path.startsWith('/seller/');
   const brand = (lang === 'am' ? shop.siteNameAm || config.nameAm : shop.siteName || config.name);
   const tagline = (lang === 'am' ? shop.taglineAm || shop.taglineEn : shop.taglineEn) || t('tagline');
   const adBlocked = /^\/(?:bag|order|sign-in|sign-up|welcome|owner)(?:\/|$)/.test(p.path);

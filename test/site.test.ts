@@ -194,6 +194,67 @@ test('the team page: super admins only, password every time, roles take effect, 
   // Put the main test account back as a super admin for the tests that follow.
   await run("INSERT INTO staff_roles (user_id, role, granted_at) SELECT id, 'super', ? FROM users WHERE phone = '+251911999999' ON CONFLICT DO NOTHING", Date.now());
 });
+/** A customer with a real password (merchants confirm payout changes with it), signed in. */
+async function customer(phone: string) {
+  await run('INSERT INTO users (name, phone, password, contact, reach, created_at) VALUES (?,?,?,?,?,?)', 'Selam Shop', `+251${phone.slice(1)}`, await hashPassword(PW), 'telegram', 'selam_s', Date.now());
+  return sid(await post('/sign-in', { body: { id: phone, password: PW } }));
+}
+const apply = (cookie: string, over: Record<string, string> = {}) => post('/seller/apply', { cookie, body: { shop_name: 'Selam Fashion', phone: '0911600001', city: 'Hawassa', address: 'Piassa, near the bank', about: 'Dresses', rights: '1', ...over } });
+const sellerAdd = async (cookie: string, over: Record<string, string> = {}) => post('/seller/items/new', { cookie, multipart: true, body: { ...draft, ...over, photos: await blob() } });
+test('merchants: apply, get approved, and their products stay hidden until the shop reviews them', async () => {
+  const selam = await customer('0911600001'), other = await customer('0911600002');
+  const biz = await staff('0911600101', ['business']), prod = await staff('0911600102', ['product']);
+  // Applying: checked, rights confirmed, staff cannot.
+  assert.match((await get('/seller', { cookie: selam })).text, /Sell on UNIVA/);
+  assert.equal((await apply(selam, { rights: '' })).status, 400);
+  assert.equal((await apply(selam, { shop_name: 'x' })).status, 400);
+  assert.equal((await post('/seller/apply', { cookie: prod, body: { shop_name: 'Staff Shop', phone: '0911600102', city: 'Hawassa', address: 'Somewhere 1', rights: '1' } })).status, 404, 'staff do not sell');
+  assert.equal((await apply(selam)).loc, '/seller?ok=sellerApplied');
+  const m = await row("SELECT m.* FROM merchants m JOIN users u ON u.id = m.user_id WHERE u.phone = '+251911600001'");
+  assert.deepEqual([m.status, m.commission_bp], ['pending', 1000]);
+  assert.equal((await get('/seller/items', { cookie: selam })).status, 404, 'nothing to manage before approval');
+  // Approval: business managers yes, product managers no.
+  assert.equal((await post(`/owner/merchants/${m.id}/approve`, { cookie: prod })).status, 404);
+  assert.equal((await post(`/owner/merchants/${m.id}/approve`, { cookie: biz })).status, 303);
+  assert.equal((await by2(m.id as number)).status, 'approved');
+  // A new product waits, hidden from the shop and the bag.
+  assert.equal((await sellerAdd(selam, { title: 'Selam green dress' })).loc, '/seller/items?ok=sentReview');
+  const it = await row("SELECT * FROM items WHERE title = 'Selam green dress'");
+  assert.deepEqual([it.merchant_id, it.hidden, it.review], [m.id, 1, 'pending']);
+  assert.ok(!(await get('/shop?q=selam')).text.includes('Selam green dress'), 'not in the shop yet');
+  assert.equal((await get(`/item/x-${it.pid}`)).status, 404);
+  assert.equal((await post(`/seller/items/${it.pid}/show`, { cookie: selam })).loc, '/seller/items?ok=revNotLive', 'cannot skip the review');
+  assert.equal((await post(`/owner/items/${it.pid}/show`, { cookie: boss })).loc, '/owner/items?ok=revNotLive', 'nor can the shop by the side door');
+  // Review: a reason is needed to reject; approving puts it on show.
+  assert.equal((await post(`/owner/items/${it.pid}/review`, { cookie: prod, body: { decision: 'reject', note: '' } })).loc, '/owner/items?review=pending&ok=revNeedWhy');
+  assert.equal((await post(`/owner/items/${it.pid}/review`, { cookie: biz, body: { decision: 'approve' } })).status, 404, 'business managers do not edit products');
+  assert.equal((await post(`/owner/items/${it.pid}/review`, { cookie: prod, body: { decision: 'approve' } })).loc, '/owner/items?review=pending&ok=revApproved');
+  assert.ok((await get('/shop?q=selam')).text.includes('Selam green dress'), 'on show after approval');
+  // Changing it sends it back for review.
+  assert.equal((await post(`/seller/items/${it.pid}`, { cookie: selam, multipart: true, body: { ...draft, title: 'Selam green dress v2' } })).loc, '/seller/items?ok=sentReview');
+  assert.deepEqual([(await row('SELECT hidden, review FROM items WHERE id = ?', it.id as number)).hidden, (await row('SELECT review FROM items WHERE id = ?', it.id as number)).review], [1, 'pending']);
+  // Other people's products do not exist for a merchant, and /owner stays closed.
+  assert.equal((await apply(other, { shop_name: 'Other Shop', phone: '0911600002' })).status, 303);
+  const m2 = await row("SELECT m.id FROM merchants m JOIN users u ON u.id = m.user_id WHERE u.phone = '+251911600002'");
+  await post(`/owner/merchants/${m2.id}/approve`, { cookie: biz });
+  for (const [method, path] of [['GET', `/seller/items/${it.pid}`], ['POST', `/seller/items/${it.pid}`], ['POST', `/seller/items/${it.pid}/delete`], ['POST', `/seller/items/${it.pid}/hide`]] as const)
+    assert.equal((await http(method, path, { cookie: other, body: method === 'POST' ? {} : undefined })).status, 404, `${method} ${path}`);
+  assert.equal((await row('SELECT count(*) AS n FROM items WHERE id = ?', it.id as number)).n, 1);
+  for (const p of ['/owner', '/owner/items', '/owner/merchants']) assert.equal((await get(p, { cookie: selam })).status, 404, p);
+  // Payout account: changing where the money goes needs the password.
+  const prof = { shop_name: 'Selam Fashion', phone: '0911600001', city: 'Hawassa', address: 'Piassa, near the bank', about: '', payout_provider: 'telebirr', payout_name: 'Selam T', payout_account: '0911600001' };
+  assert.equal((await post('/seller/profile', { cookie: selam, body: { ...prof, confirm: 'wrong-password' } })).status, 400);
+  assert.equal((await post('/seller/profile', { cookie: selam, body: { ...prof, confirm: PW } })).loc, '/seller/profile?ok=changed');
+  assert.equal((await by2(m.id as number)).payout_account, '0911600001');
+  // Suspending takes everything off the shop and closes the tools.
+  assert.equal((await post(`/owner/merchants/${m.id}/suspend`, { cookie: biz, body: { note: 'Fake brand' } })).status, 303);
+  assert.equal((await row('SELECT count(*) AS n FROM items WHERE merchant_id = ? AND hidden = 0', m.id as number)).n, 0);
+  assert.equal((await get('/seller/items', { cookie: selam })).status, 404);
+  assert.match((await get('/seller', { cookie: selam })).text, /paused/);
+  // A merchant's account cannot be deleted from the users page.
+  assert.equal((await post(`/owner/users/${m.user_id}/delete`, { cookie: boss })).loc, '/owner/users?ok=merchUserDelete');
+});
+const by2 = async (id: number) => (await row('SELECT * FROM merchants WHERE id = ?', id));
 test('the shop tools need a sign-in, every one of them', async () => {
   const i = await add(); await order(`${i.pid}.0.1`, 900); const o = (await lastOrder());
   for (const l of ['', '/am']) {
@@ -647,8 +708,9 @@ test('connecting Telegram to the account: later orders arrive by themselves, onl
   rmSync(`${dir}/telegram.json`);
 });
 test('two customers, one last piece: only one gets it', async () => {
+  const ed = await staff('0911777002', ['product']); // its own account: the 120 admin actions a minute are per person
   for (let round = 0; round < 5; round++) {
-    const i = await add({ s0: '1', s3: '' }), who = await Promise.all(Array.from({ length: 8 }, () => buyer())), got = await Promise.all(who.map((c) => order(`${i.pid}.0.1`, 900, {}, undefined, c)));
+    const i = await add({ s0: '1', s3: '' }, ed), who = await Promise.all(Array.from({ length: 8 }, () => buyer())), got = await Promise.all(who.map((c) => order(`${i.pid}.0.1`, 900, {}, undefined, c)));
     assert.deepEqual([got.filter((r) => r.status === 303).length, await left(i.id)], [1, 0]);
   }
 });

@@ -20,15 +20,16 @@ export type Perm =
   | 'users.view' | 'users.edit'
   | 'banks.view' | 'banks.edit'
   | 'settings.view' | 'settings.edit' | 'money' | 'integrations'
+  | 'merchants.view' | 'merchants.manage'
   | 'audit.view' | 'team.manage' | 'tools';
 
 /** Super admin holds every permission, including any added later. */
 const GRANTS: Record<Exclude<StaffRole, 'super'>, Perm[]> = {
-  admin: ['dash.view', 'orders.view', 'orders.pay', 'orders.manage', 'orders.export', 'items.view', 'items.edit', 'reviews.view', 'reviews.edit', 'growth.view', 'growth.edit', 'brand.view', 'brand.edit', 'delivery.view', 'delivery.edit', 'users.view', 'users.edit', 'settings.view', 'settings.edit', 'audit.view', 'tools'],
-  business: ['dash.view', 'orders.view', 'orders.export', 'items.view', 'reviews.view', 'growth.view', 'brand.view', 'delivery.view', 'users.view', 'audit.view'],
+  admin: ['dash.view', 'orders.view', 'orders.pay', 'orders.manage', 'orders.export', 'items.view', 'items.edit', 'reviews.view', 'reviews.edit', 'growth.view', 'growth.edit', 'brand.view', 'brand.edit', 'delivery.view', 'delivery.edit', 'users.view', 'users.edit', 'merchants.view', 'merchants.manage', 'settings.view', 'settings.edit', 'audit.view', 'tools'],
+  business: ['dash.view', 'orders.view', 'orders.export', 'items.view', 'reviews.view', 'growth.view', 'brand.view', 'delivery.view', 'users.view', 'merchants.view', 'merchants.manage', 'audit.view'],
   product: ['dash.view', 'items.view', 'items.edit', 'reviews.view', 'reviews.edit', 'tools'],
   delivery: ['dash.view', 'orders.view', 'orders.manage', 'delivery.view', 'delivery.edit'],
-  finance: ['dash.view', 'orders.view', 'orders.pay', 'orders.export', 'users.view', 'banks.view', 'audit.view'],
+  finance: ['dash.view', 'orders.view', 'orders.pay', 'orders.export', 'users.view', 'banks.view', 'merchants.view', 'audit.view'],
   marketing: ['dash.view', 'items.view', 'growth.view', 'growth.edit', 'brand.view', 'brand.edit', 'tools'],
   support: ['dash.view', 'orders.view', 'orders.manage', 'items.view', 'reviews.view', 'delivery.view', 'users.view'],
 };
@@ -74,7 +75,7 @@ const RULES: Rule[] = [
   R('POST', '/owner/items/demo/(hide|delete)', ['items.edit']),
   R('GET', `/owner/items/${PID}`, ['items.view']),
   R('POST', `/owner/items/${PID}`, ['items.edit']),
-  R('POST', `/owner/items/${PID}/(hide|show|delete)`, ['items.edit']),
+  R('POST', `/owner/items/${PID}/(hide|show|delete|review)`, ['items.edit']),
   R('GET', '/owner/categories', ['items.view']),
   R('POST', `/owner/categories(/${ID}/(edit|toggle|delete))?`, ['items.edit']),
   R('GET', '/owner/compressor', ['tools']),
@@ -91,6 +92,8 @@ const RULES: Rule[] = [
   R('POST', `/owner/brand/hero(/seed|/${ID}/(toggle|edit|delete))?`, ['brand.edit']),
   R('GET', '/owner/users', ['users.view']),
   R('POST', `/owner/users/${ID}/(status|coins|delete)`, ['users.edit']),
+  R('GET', '/owner/merchants', ['merchants.view']),
+  R('POST', `/owner/merchants/${ID}/(approve|reject|suspend|reinstate|commission)`, ['merchants.manage']),
   R('GET', '/owner/team', ['team.manage']),
   R('POST', `/owner/team(/add|/promote|/${ID}/(roles|remove))`, ['team.manage']),
   R('GET', '/owner/audit', ['audit.view']),
@@ -115,7 +118,7 @@ export function allowed(c: C, method: string, path: string): boolean {
 export const canOpen = (c: C, path: string) => allowed(c, 'GET', path);
 
 /** Pages people land on first, in order; the first one they may open wins. */
-const LANDINGS = ['/owner/dashboard', '/owner', '/owner/items', '/owner/rewards', '/owner/brand', '/owner/users', '/owner/team'];
+const LANDINGS = ['/owner/dashboard', '/owner', '/owner/items', '/owner/merchants', '/owner/rewards', '/owner/brand', '/owner/users', '/owner/team'];
 export const landingFor = (c: C) => LANDINGS.find((p) => canOpen(c, p));
 
 /** Runs after needUser on every /owner route. Anything not allowed looks like a page that does not exist. */

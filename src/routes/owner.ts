@@ -24,6 +24,7 @@ import { dropWa, readWa, saveWa, waNumber } from '../whatsapp.ts';
 import { eyebrow, field, icon, localPhone, page, uploadZone, verifiedBadge, view, type V } from '../views/layout.ts';
 import { HELP } from '../views/help.ts';
 import { STAFF_ROLES, can, canOpen, guard, isStaffRole, type Perm, type StaffRole } from '../roles.ts';
+import { MERCHANT_STATUSES, merchantById, merchantNames, setMerchantStatus, type Merchant, type MerchantStatus } from '../merchants.ts';
 
 /** Everything the shop does. Staff accounts are made on the command line only: signing up on the site never gives access here. */
 export const owner = new Hono<Env>();
@@ -40,7 +41,7 @@ owner.use('/owner/*', async (c, next) => {
 const EDIT_PERMS: Record<string, Perm[]> = {
   '/owner': ['orders.pay', 'orders.manage'], '/owner/items': ['items.edit'], '/owner/categories': ['items.edit'], '/owner/reviews': ['reviews.edit'],
   '/owner/rewards': ['growth.edit'], '/owner/ads': ['growth.edit'], '/owner/brand': ['brand.edit', 'delivery.edit'], '/owner/users': ['users.edit'],
-  '/owner/banks': ['banks.edit'], '/owner/settings': ['settings.edit', 'money', 'integrations'],
+  '/owner/banks': ['banks.edit'], '/owner/settings': ['settings.edit', 'money', 'integrations'], '/owner/merchants': ['merchants.manage'],
 };
 const roleList = (c: C) => c.get('access').roles.map((r) => view(c).t(`role_${r}` as Key)).join(' · ') || 'Staff';
 const tabs = (c: C, on: string) => {
@@ -56,6 +57,7 @@ const tabs = (c: C, on: string) => {
     { label: 'adminGrpCatalog', items: [
       { p: '/owner/items', k: 'myItems', ico: 'shirt' },
       { p: '/owner/categories', k: 'catsTab', ico: 'dashboard' },
+      { p: '/owner/merchants', k: 'merchTab', ico: 'store' },
       { p: '/owner/compressor', k: 'compTab', ico: 'sliders' },
       { p: '/owner/banks', k: 'banksTab', ico: 'card' },
     ] },
@@ -528,9 +530,16 @@ owner.post('/owner/orders/:pid/delete', async (c) => {
 });
 
 owner.get('/owner/items', async (c) => {
-  const v = view(c), { t, u } = v, items = await everyItem();
-  const demoCount = items.filter((i) => i.demo === 1).length;
+  const v = view(c), { t, u } = v, all0 = await everyItem(), wantReview = c.req.query('review') === 'pending';
+  const waiting = all0.filter((i) => i.review === 'pending').length, items = wantReview ? all0.filter((i) => i.review === 'pending') : all0;
+  const shops = await merchantNames([...new Set(all0.map((i) => i.merchant_id).filter((x): x is number => !!x))]);
+  const demoCount = all0.filter((i) => i.demo === 1).length;
+  const reviewActs = (i: (typeof items)[number]) => i.review === 'pending' && can(c, 'items.edit') ? html`<div class="cb-review-acts">
+    <form method="post" action="${u(`/owner/items/${i.pid}/review`)}"><input type="hidden" name="decision" value="approve"><button class="btn main">${icon('check')}<span>${t('revApprove')}</span></button></form>
+    <form method="post" action="${u(`/owner/items/${i.pid}/review`)}" class="cb-reject"><input type="hidden" name="decision" value="reject"><input name="note" maxlength="200" required placeholder="${t('revRejectWhy')}" aria-label="${t('revRejectWhy')}"><button class="btn danger">${t('revReject')}</button></form>
+  </div>` : '';
   return page(c, { title: t('myItems'), path: '/owner/items', live: ['/live/shop', await shopMark(), 8], body: html`<div class="wrap" data-part>${tabs(c, '/owner/items')}<div class="section-heading"><h1>${t('myItems')}</h1><div class="acts"><a class="btn main" href="${u('/owner/items/new')}">${t('addItem')}</a></div></div>
+<ul class="chips ord-tabs cb-item-filter"><li><a href="${u('/owner/items')}"${wantReview ? '' : ' aria-current=true'}>${t('acctFilterAll')} <span class="ord-tab-n">${all0.length}</span></a></li><li><a href="${u('/owner/items')}?review=pending"${wantReview ? ' aria-current=true' : ''}${waiting ? ' class=due' : ''}>${t('revWaiting')} <span class="ord-tab-n">${waiting}</span></a></li></ul>
 ${demoCount ? html`<div class="notice demo-bar">
   <span><b>${demoCount} demo / sample items</b> are in your catalog. Hide or remove them with one click when launching real stock.</span>
   <div class="acts">
@@ -539,8 +548,8 @@ ${demoCount ? html`<div class="notice demo-bar">
   </div>
 </div>` : ''}
 ${items.length ? html`<ul class="mine">${items.map((i) => html`<li>${i.photo ? html`<img src="/photo/${i.photo}-p.webp" width="96" height="120" alt="" loading="lazy">` : html`<span class="ph"></span>`}<div><h2><a href="${u('/item/' + slugOf(i))}">${i.title}</a>${i.demo ? html` <span class="ver-pill">${t('sample')}</span>` : ''}</h2>
-  <p class="meta"><span class="st ${i.hidden || !i.sizes ? 'cancelled' : 'confirmed'}">${t(i.hidden ? 'hidden' : i.sizes ? 'live' : 'soldOut')}</span><span>${money(v.lang, i.price)}</span><span>${sizesOf(i).map((s) => sizeName(v.lang, s)).join(', ')}</span></p></div>
-  <div class="acts"><a class="btn" href="${u(`/owner/items/${i.pid}`)}">${t('edit')}</a><form method="post" action="${u(`/owner/items/${i.pid}/${i.hidden ? 'show' : 'hide'}`)}"><button class="btn">${t(i.hidden ? 'show' : 'hide')}</button></form><form method="post" action="${u(`/owner/items/${i.pid}/delete`)}" data-confirm="${t('del')}: ${i.title}"><button class="link">${t('del')}</button></form></div></li>`)}</ul>` : html`<p class="empty">${t('noItems')}</p>`}</div>` });
+  <p class="meta">${i.review ? html`<span class="st ${i.review === 'rejected' ? 'cancelled' : 'new'}">${t(i.review === 'pending' ? 'revWaitingOne' : 'revRejected')}</span>` : html`<span class="st ${i.hidden || !i.sizes ? 'cancelled' : 'confirmed'}">${t(i.hidden ? 'hidden' : i.sizes ? 'live' : 'soldOut')}</span>`}<span>${money(v.lang, i.price)}</span><span>${sizesOf(i).map((s) => sizeName(v.lang, s)).join(', ')}</span>${i.merchant_id ? html`<span class="cb-seller-tag">${icon('store')}${shops.get(i.merchant_id) ?? '—'}</span>` : ''}</p>${reviewActs(i)}</div>
+  <div class="acts"><a class="btn" href="${u(`/owner/items/${i.pid}`)}">${t('edit')}</a>${i.review ? '' : html`<form method="post" action="${u(`/owner/items/${i.pid}/${i.hidden ? 'show' : 'hide'}`)}"><button class="btn">${t(i.hidden ? 'show' : 'hide')}</button></form>`}<form method="post" action="${u(`/owner/items/${i.pid}/delete`)}" data-confirm="${t('del')}: ${i.title}"><button class="link">${t('del')}</button></form></div></li>`)}</ul>` : html`<p class="empty">${t('noItems')}</p>`}</div>` });
 });
 
 owner.post('/owner/items/demo/hide', async (c) => {
@@ -562,15 +571,20 @@ owner.post('/owner/items/demo/delete', async (c) => {
   return c.redirect(view(c).u('/owner/items?ok=deleted'), 303);
 });
 
-async function itemForm(c: C, d: Partial<Draft>, e: Record<string, string> = {}, item?: Item) {
+/** The product editor serves two places: the shop's own admin, and a merchant's /seller portal (their products only, reviewed before they show). */
+export type ItemMode = { base: string; nav: (c: C) => unknown; merchantId: number | null };
+const OWNER_ITEMS: ItemMode = { base: '/owner/items', nav: (c) => tabs(c, '/owner/items'), merchantId: null };
+export async function itemForm(c: C, d: Partial<Draft>, e: Record<string, string> = {}, item?: Item, mode: ItemMode = OWNER_ITEMS) {
   const v = view(c), { t, u } = v, photos = item ? await photosOf(item.id) : [], k = cat(d.category ?? '');
-  const action = u(`/owner/items/${item ? item.pid : 'new'}`);
-  if (!k) return page(c, { title: t('addItem'), path: '/owner/items/new', body: html`<div class="wrap">${tabs(c, '/owner/items')}<h1>${t('addItem')}</h1><ul class="category-grid pick-cat">${CATEGORIES.map((x) => html`<li><a class="category-tile" href="${action}?category=${x.slug}">${x.image ? html`<img class="cat-pick-img" src="/brand/${x.image}" alt="" width="48" height="48">` : icon(x.icon)}<span class="category-name">${pick(v.lang, x.name)}</span></a></li>`)}</ul></div>` });
+  const action = u(`${mode.base}/${item ? item.pid : 'new'}`);
+  if (!k) return page(c, { title: t('addItem'), path: `${mode.base}/new`, body: html`<div class="wrap">${mode.nav(c)}<h1>${t('addItem')}</h1><ul class="category-grid pick-cat">${CATEGORIES.map((x) => html`<li><a class="category-tile" href="${action}?category=${x.slug}">${x.image ? html`<img class="cat-pick-img" src="/brand/${x.image}" alt="" width="48" height="48">` : icon(x.icon)}<span class="category-name">${pick(v.lang, x.name)}</span></a></li>`)}</ul></div>` });
   const savedStock = d.stock ?? {};
   const customEntries = Object.entries(savedStock).filter(([name]) => !k.sizes.includes(name));
   const optLblVal = d.optionLabel ?? (item ? item.option_label : pick(v.lang, k.optionLabel));
   const customRows = [...customEntries, ['', ''], ['', '']];
-  return page(c, { title: t(item ? 'editItem' : 'addItem'), path: '/owner/items', body: html`<div class="wrap">${tabs(c, '/owner/items')}</div><div class="panel wide-panel">${eyebrow(pick(v.lang, k.full))}<h1>${t(item ? 'editItem' : 'addItem')}</h1>
+  return page(c, { title: t(item ? 'editItem' : 'addItem'), path: mode.base, body: html`<div class="wrap">${mode.nav(c)}</div><div class="panel wide-panel">${eyebrow(pick(v.lang, k.full))}<h1>${t(item ? 'editItem' : 'addItem')}</h1>
+${mode.merchantId ? html`<p class="cb-viewonly" role="note">${icon('shield')}<span>${t('sellerReviewNote')}</span></p>` : ''}
+${item?.review === 'rejected' && item.review_note ? html`<p class="alert" role="alert">${t('sellerRejectedNote', { n: item.review_note })}</p>` : ''}
 ${Object.keys(e).length ? html`<p class="alert" role="alert">${t('fixErrors')}</p>` : ''}
 <form method="post" enctype="multipart/form-data" action="${action}" class="stack" data-photos="${config.maxPhotos}"><input type="hidden" name="category" value="${k.slug}">
 ${field(v, { name: 'title', label: t('title'), value: d.title, error: e.title, hint: t('titleHint'), required: true, attrs: 'minlength="3" maxlength="80"' })}
@@ -619,20 +633,23 @@ async function readPhotos(f: FormData): Promise<Photo[]> {
   }
   return done;
 }
-async function saveItem(c: C, item?: Item) {
+export async function saveItem(c: C, item?: Item, mode: ItemMode = OWNER_ITEMS) {
   const f = await c.req.formData(), { draft: d, errors } = readDraft(f);
   if (!cat(d.category)) throw new HTTPException(400);
-  if (Object.keys(errors).length) return itemForm(c, d, errors, item);
+  if (Object.keys(errors).length) return itemForm(c, d, errors, item, mode);
   let photos: Photo[];
   try {
     photos = await readPhotos(f);
     if (!item && !photos.length) throw new BadPhoto();
-  } catch (e) { if (e instanceof BadPhoto) return itemForm(c, d, { photos: 'errPhotos' }, item); throw e; }
+  } catch (e) { if (e instanceof BadPhoto) return itemForm(c, d, { photos: 'errPhotos' }, item, mode); throw e; }
   const now = Date.now(), old = item && photos.length ? await photosOf(item.id) : [], words = itemWords(d.title, d.description);
   try {
     await tx(async () => {
-      const id = item ? item.id : (await one<{ id: number }>('INSERT INTO items (pid, category, title, description, words, price, condition, option_label, created_at, updated_at) VALUES (?,?,?,?,array_to_tsvector(?::text[]),?,?,?,?,?) RETURNING id', randomId(), d.category, d.title, d.description, words, d.price, d.condition, d.optionLabel, now, now))!.id;
+      // A merchant's product (new or changed) waits, hidden, until the shop has looked at it.
+      const m = mode.merchantId;
+      const id = item ? item.id : (await one<{ id: number }>('INSERT INTO items (pid, category, title, description, words, price, condition, option_label, merchant_id, hidden, review, created_at, updated_at) VALUES (?,?,?,?,array_to_tsvector(?::text[]),?,?,?,?,?,?,?,?) RETURNING id', randomId(), d.category, d.title, d.description, words, d.price, d.condition, d.optionLabel, m, m ? 1 : 0, m ? 'pending' : '', now, now))!.id;
       if (item) await run('UPDATE items SET category = ?, title = ?, description = ?, words = array_to_tsvector(?::text[]), price = ?, condition = ?, option_label = ?, updated_at = ? WHERE id = ?', d.category, d.title, d.description, words, d.price, d.condition, d.optionLabel, now, id);
+      if (item && m) await run("UPDATE items SET hidden = 1, review = 'pending', review_note = '' WHERE id = ? AND merchant_id = ?", id, m);
       await setStock(id, d.stock);
       if (photos.length) await run('DELETE FROM photos WHERE item_id = ?', id);
       for (const [n, p] of photos.entries()) await addPhoto(id, p, n);
@@ -642,7 +659,7 @@ async function saveItem(c: C, item?: Item) {
     throw e;
   }
   await dropFiles(old.map((p) => p.id));
-  return c.redirect(view(c).u('/owner/items?ok=changed'), 303);
+  return c.redirect(view(c).u(`${mode.base}?ok=${mode.merchantId ? 'sentReview' : 'changed'}`), 303);
 }
 const item = async (c: C) => {
   const i = await anyItem(c.req.param('pid')!);
@@ -653,8 +670,21 @@ owner.get('/owner/items/new', (c) => itemForm(c, { category: c.req.query('catego
 owner.post('/owner/items/new', (c) => saveItem(c));
 owner.get('/owner/items/:pid', async (c) => { const i = await item(c); return itemForm(c, { ...i, optionLabel: i.option_label, stock: await stockOf(i.id) }, {}, i); });
 owner.post('/owner/items/:pid', async (c) => saveItem(c, await item(c)));
+owner.post('/owner/items/:pid/review', async (c) => {
+  const i = await item(c), f = await c.req.formData(), approve = str(f, 'decision', 10) === 'approve', note = oneLine(str(f, 'note', 200));
+  if (i.review !== 'pending' || !i.merchant_id) return c.redirect(view(c).u('/owner/items?review=pending&ok=stale'), 303);
+  if (!approve && note.length < 3) return c.redirect(view(c).u('/owner/items?review=pending&ok=revNeedWhy'), 303);
+  const m = await merchantById(i.merchant_id);
+  // Only a product of an approved merchant can go live.
+  const live = approve && m?.status === 'approved';
+  await run('UPDATE items SET review = ?, review_note = ?, hidden = ?, updated_at = ? WHERE id = ?', approve ? '' : 'rejected', approve ? '' : note, live ? 0 : 1, Date.now(), i.id);
+  await logAudit(c, approve ? 'item.approve' : 'item.reject', `item:${i.pid}`, approve ? i.title : `${i.title}: ${note}`);
+  return c.redirect(view(c).u(`/owner/items?review=pending&ok=${approve ? 'revApproved' : 'revRejectedOk'}`), 303);
+});
 owner.post('/owner/items/:pid/:act{hide|show|delete}', async (c) => {
   const i = await item(c), act = c.req.param('act');
+  // A merchant product goes on show through the review, and only while the merchant is approved.
+  if (act === 'show' && (i.review || (i.merchant_id && (await merchantById(i.merchant_id))?.status !== 'approved'))) return c.redirect(view(c).u('/owner/items?ok=revNotLive'), 303);
   if (act === 'delete') {
     const files = (await photosOf(i.id)).map((p) => p.id);
     await run('DELETE FROM items WHERE id = ?', i.id);
@@ -2283,6 +2313,8 @@ owner.post('/owner/users/:id{\\d+}/coins', async (c) => {
 owner.post('/owner/users/:id{\\d+}/delete', async (c) => {
   const id = Number(c.req.param('id'));
   if (id === me(c).id) return c.redirect(view(c).u('/owner/users'), 303);
+  // A merchant's account holds their shop and products: suspend the merchant instead.
+  if (await one('SELECT 1 FROM merchants WHERE user_id = ?', id)) return c.redirect(view(c).u('/owner/users?ok=merchUserDelete'), 303);
   const victim = await one<{ id: number; name: string; role: string; avatar: string }>('SELECT id, name, role, avatar FROM users WHERE id = ?', id);
   if (victim && victim.role !== 'staff') {
     await run("DELETE FROM users WHERE id = ? AND role <> 'staff'", id);
@@ -2290,6 +2322,67 @@ owner.post('/owner/users/:id{\\d+}/delete', async (c) => {
     await logAudit(c, 'user.delete', `user:${id}`, victim.name);
   }
   return c.redirect(view(c).u('/owner/users?ok=deleted'), 303);
+});
+
+/* ---------- Merchants: applications, approval, suspension, commission ---------- */
+const maskAcct = (a: string) => (a ? `••••${a.slice(-4)}` : '—');
+owner.get('/owner/merchants', async (c) => {
+  const v = view(c), { t, u } = v, want = MERCHANT_STATUSES.find((x) => x === c.req.query('status')) ?? '';
+  const rows = await all<Merchant & { owner_name: string; owner_phone: string; items_n: number; live_n: number }>(
+    `SELECT m.*, u.name AS owner_name, u.phone AS owner_phone,
+      (SELECT count(*) FROM items i WHERE i.merchant_id = m.id) AS items_n,
+      (SELECT count(*) FROM items i WHERE i.merchant_id = m.id AND i.hidden = 0) AS live_n
+     FROM merchants m JOIN users u ON u.id = m.user_id ${want ? 'WHERE m.status = ?' : ''}
+     ORDER BY (m.status = 'pending') DESC, m.created_at DESC LIMIT 300`, ...(want ? [want] : []));
+  const counts = Object.fromEntries((await all<{ status: string; n: number }>('SELECT status, count(*) AS n FROM merchants GROUP BY 1')).map((r) => [r.status, r.n]));
+  const manage = can(c, 'merchants.manage');
+  const act = (m: Merchant, to: string, label: Key, cls = '', withNote = false) => html`<form method="post" action="${u(`/owner/merchants/${m.id}/${to}`)}" class="cb-merch-act"${withNote ? '' : html` data-confirm="${t(label)}: ${m.shop_name}?"`}>
+    ${withNote ? html`<input name="note" maxlength="200" required placeholder="${t('revRejectWhy')}" aria-label="${t('revRejectWhy')}">` : ''}<button class="btn ${cls}">${t(label)}</button></form>`;
+  const body = html`<div class="wrap">${tabs(c, '/owner/merchants')}
+    <div class="dash-page-head"><div><h1>${t('merchTab')}</h1><p class="soft">${t('merchSub')}</p></div></div>
+    <ul class="chips ord-tabs">${(['', ...MERCHANT_STATUSES] as const).map((x) => html`<li><a href="${u('/owner/merchants')}${x ? `?status=${x}` : ''}"${x === want ? ' aria-current=true' : ''}${x === 'pending' && counts.pending ? ' class=due' : ''}>${t(x ? (`ms_${x}` as Key) : 'acctFilterAll')} <span class="ord-tab-n">${x ? counts[x] ?? 0 : Object.values(counts).reduce((a, b) => a + b, 0)}</span></a></li>`)}</ul>
+    ${rows.length ? html`<ul class="u-list">${rows.map((m) => html`<li class="u-card${m.status === 'suspended' ? ' is-suspended' : ''}">
+      <div class="u-card-top">
+        <div class="u-id-row"><span class="u-av is-init">${initialsOf(m.shop_name)}</span><div>
+          <b class="u-name-line">${m.shop_name}</b>
+          <span class="st${m.status === 'approved' ? ' confirmed' : m.status === 'pending' ? ' new' : ' cancelled'}">${t(`ms_${m.status}` as Key)}</span>
+          <p class="soft">${m.owner_name} · ${localPhone(m.owner_phone)}${m.city ? ` · ${m.city}` : ''} · ${ago(v.lang, m.created_at)}</p>
+        </div></div>
+        <div class="u-stats"><span><b>${m.items_n}</b> ${t('merchItems')}</span><span><b>${m.live_n}</b> ${t('merchLive')}</span><span><b>${(m.commission_bp / 100).toFixed(m.commission_bp % 100 ? 1 : 0)}%</b> ${t('merchCommission')}</span></div>
+      </div>
+      ${m.about ? html`<p class="cb-merch-about">${m.about}</p>` : ''}
+      <p class="soft cb-merch-meta">${icon('pin')} ${m.address || '—'} · ${icon('card')} ${m.payout_provider ? `${providerInfo(m.payout_provider as ProviderId)?.name ?? m.payout_provider} · ${m.payout_name} · ${maskAcct(m.payout_account)}` : t('merchNoPayout')}</p>
+      ${m.admin_note ? html`<p class="soft">${t('merchNote')}: ${m.admin_note}</p>` : ''}
+      ${manage ? html`<div class="u-acts"><div class="u-acts-end">
+        ${m.status === 'pending' ? html`${act(m, 'approve', 'merchApprove', 'main')}${act(m, 'reject', 'merchReject', 'danger', true)}` : ''}
+        ${m.status === 'approved' ? html`<form method="post" action="${u(`/owner/merchants/${m.id}/commission`)}" class="cb-merch-act"><input name="percent" inputmode="decimal" maxlength="5" required value="${(m.commission_bp / 100).toString()}" aria-label="${t('merchCommission')} %"><button class="btn">${t('merchSetCommission')}</button></form>${act(m, 'suspend', 'merchSuspend', 'danger', true)}` : ''}
+        ${m.status === 'suspended' ? act(m, 'reinstate', 'merchReinstate', 'main') : ''}
+      </div></div>` : ''}
+    </li>`)}</ul>` : html`<p class="empty">${t('merchNone')}</p>`}
+  </div>`;
+  return page(c, { title: t('merchTab'), path: '/owner/merchants', body });
+});
+const MOVES: Record<string, { from: MerchantStatus[]; to: MerchantStatus; note?: boolean }> = {
+  approve: { from: ['pending'], to: 'approved' }, reject: { from: ['pending'], to: 'rejected', note: true },
+  suspend: { from: ['approved'], to: 'suspended', note: true }, reinstate: { from: ['suspended'], to: 'approved' },
+};
+owner.post('/owner/merchants/:id{\\d+}/:act{approve|reject|suspend|reinstate}', async (c) => {
+  const m = await merchantById(Number(c.req.param('id'))), move = MOVES[c.req.param('act')]!, f = await c.req.formData(), note = oneLine(str(f, 'note', 200));
+  if (!m) throw new HTTPException(404);
+  if (!move.from.includes(m.status)) return c.redirect(view(c).u('/owner/merchants?ok=stale'), 303);
+  if (move.note && note.length < 3) return c.redirect(view(c).u('/owner/merchants?ok=revNeedWhy'), 303);
+  await setMerchantStatus(m.id, move.to, me(c).id, move.note ? note : '');
+  await logAudit(c, `merchant.${c.req.param('act')}`, `merchant:${m.id}`, `${m.shop_name}${note ? `: ${note}` : ''}`);
+  return c.redirect(view(c).u(`/owner/merchants?status=${move.to}&ok=changed`), 303);
+});
+owner.post('/owner/merchants/:id{\\d+}/commission', async (c) => {
+  const m = await merchantById(Number(c.req.param('id'))), f = await c.req.formData(), pct = Number(str(f, 'percent', 6).replace(',', '.'));
+  if (!m) throw new HTTPException(404);
+  if (!Number.isFinite(pct) || pct < 0 || pct > 50) return c.redirect(view(c).u('/owner/merchants?ok=merchBadPct'), 303);
+  const bp = Math.round(pct * 100);
+  await run('UPDATE merchants SET commission_bp = ? WHERE id = ?', bp, m.id);
+  await logAudit(c, 'merchant.commission', `merchant:${m.id}`, `${m.shop_name}: ${m.commission_bp / 100}% -> ${bp / 100}%`);
+  return c.redirect(view(c).u('/owner/merchants?status=approved&ok=changed'), 303);
 });
 
 /* ---------- Team: who runs the shop, with which roles (super admins only) ---------- */

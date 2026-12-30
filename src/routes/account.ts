@@ -612,7 +612,7 @@ async function accountShell(c: C, active: AcctTab, title: string, path: string, 
   const [orderList, mark] = await Promise.all([ordersOf(who.id, 50), opts.live ? accountMark(who.id) : Promise.resolve('')]);
   const savedCount = c.get('saved').length;
   const pendingPay = orderList.filter((o) => o.status === 'new' && (!o.proof_at || o.refused)).length;
-  const navItems: { id: AcctTab | 'saved' | 'owner'; href: string; label: string; ico: string; badge?: number; warn?: boolean }[] = [
+  const navItems: { id: AcctTab | 'saved' | 'owner' | 'seller'; href: string; label: string; ico: string; badge?: number; warn?: boolean }[] = [
     { id: 'profile', href: '/account', label: t('acctProfile'), ico: 'user' },
     { id: 'security', href: '/account/security', label: t('acctMine'), ico: 'lock' },
     { id: 'orders', href: '/account/orders', label: t('orders'), ico: 'box', badge: orderList.length || undefined },
@@ -621,7 +621,7 @@ async function accountShell(c: C, active: AcctTab, title: string, path: string, 
     { id: 'preferences', href: '/account/preferences', label: t('acctPrefs'), ico: 'sliders' },
     { id: 'saved', href: '/saved', label: t('saved'), ico: 'heart', badge: savedCount || undefined },
     { id: 'rewards' as AcctTab, href: '/rewards', label: t('rwTitle'), ico: 'star', badge: who.coins || undefined },
-    ...(who.role === 'staff' ? [{ id: 'owner' as const, href: '/owner', label: t('shopPanel'), ico: 'store' }] : []),
+    ...(who.role === 'staff' ? [{ id: 'owner' as const, href: '/owner', label: t('shopPanel'), ico: 'store' }] : [{ id: 'seller' as const, href: '/seller', label: t('sellerApply'), ico: 'store' }]),
   ];
   const trail = active === 'profile'
     ? [{ name: t('home'), path: '/' }, { name: t('accountShort') }]
