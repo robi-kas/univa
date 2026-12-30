@@ -6,6 +6,7 @@ import { config } from './config.ts';
 import type { C, Env, User } from './context.ts';
 import { one, run } from './db.ts';
 import { href } from './i18n.ts';
+import { NO_ACCESS, loadAccess } from './roles.ts';
 import { pool } from './security.ts';
 
 const COOKIE = config.secure ? '__Host-sid' : 'sid';
@@ -75,6 +76,7 @@ export const session: MiddlewareHandler<Env> = async (c, next) => {
   const user = account?.role === 'staff' ? account : null;
   c.set('account', account);
   c.set('user', user);
+  c.set('access', user ? await loadAccess(user.id) : NO_ACCESS);
   if (user) c.set('newOrders', (await one<{ n: number }>("SELECT count(*) AS n FROM orders WHERE status = 'new' AND proof_at IS NOT NULL"))!.n);
   await next();
   // Pages show the visitor's own bag, so no shared cache may keep them.

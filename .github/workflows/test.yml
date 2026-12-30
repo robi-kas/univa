@@ -1,0 +1,34 @@
+# Type check and the full test suite on every push and pull request.
+# Uses a throwaway Postgres inside GitHub's runner; no project secrets are needed or used.
+name: tests
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      db:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ci-admin-only
+        ports: ['5433:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 3s --health-retries 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: Test database (the same layout `npm run db` makes on a laptop)
+        env:
+          PGPASSWORD: ci-admin-only
+        run: |
+          psql -h 127.0.0.1 -p 5433 -U postgres -c "CREATE ROLE medeb LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD 'ci-app-only'"
+          mkdir -p data && chmod 700 data
+          printf 'POSTGRES_PASSWORD=ci-admin-only\nDATABASE_URL=postgres://medeb:ci-app-only@127.0.0.1:5433/medeb\n' > data/db.env
+      - run: npm test

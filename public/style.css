@@ -6663,3 +6663,34 @@ img[data-sk].is-loaded { opacity: 1; }
 :root .is-owner-app .gt-toast.is-info .gt-icon { background: var(--cb-well); color: var(--cb-text); }
 :root .is-owner-app :is(.adm-theme-btn, .adm-top-icon, .cb-dock-btn) .ico-sun, [data-theme="dark"] .is-owner-app :is(.adm-theme-btn, .adm-top-icon) .ico-sun { color: inherit; }
 :root .is-owner-app .adm-mobile-badge { background: var(--cb-pill); color: var(--cb-on-pill); }
+
+/* ---- staff roles: Team page, role pickers, view-only notice ---- */
+.cb-viewonly { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; padding: 10px 14px; border-radius: 14px; background: var(--cb-well); color: var(--cb-muted); font-size: 13px; font-weight: 600; }
+.cb-viewonly .i { width: 16px; height: 16px; flex: none; }
+.cb-team-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin: 18px 0; align-items: start; }
+.cb-team-link { display: flex; align-items: center; gap: 12px; margin: 12px 0 16px; padding: 14px 16px; color: var(--cb-text); text-decoration: none; }
+.cb-team-link > span:nth-child(2) { display: grid; flex: 1; }
+.cb-team-link small { color: var(--cb-faint); }
+.cb-roles { margin: 0; padding: 0; border: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.cb-roles legend { margin-bottom: 8px; color: var(--cb-muted); font-size: 12.5px; font-weight: 600; }
+.cb-role { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 14px; background: var(--cb-glass-2); box-shadow: inset 0 0 0 1px var(--cb-line); cursor: pointer; transition: box-shadow .2s, background-color .2s; }
+.cb-role:hover { background: var(--cb-glass-3); }
+.cb-role:has(input:checked) { box-shadow: inset 0 0 0 1.5px var(--cb-text); background: var(--cb-glass-3); }
+.cb-role input { margin-top: 3px; accent-color: var(--cb-text); width: 16px; height: 16px; flex: none; }
+.cb-role span { display: grid; gap: 2px; min-width: 0; }
+.cb-role b { font-size: 13.5px; }
+.cb-role small { color: var(--cb-faint); font-size: 12px; line-height: 1.35; }
+.cb-role-chips { margin: 4px 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.cb-team-list { margin-top: 4px; }
+.cb-team-edit { margin-top: 12px; }
+.cb-team-edit > summary { list-style: none; display: inline-flex; cursor: pointer; }
+.cb-team-edit > summary::-webkit-details-marker { display: none; }
+.cb-team-edit[open] > summary { margin-bottom: 12px; }
+.cb-team-remove { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--cb-line-2); }
+.cb-tile-more.is-plain { text-decoration: none; }
+@media (max-width: 899px) { .cb-team-grid, .cb-roles { grid-template-columns: 1fr; } }
+/* View-only pages hide the controls the role cannot use (the server refuses them anyway); search and filter forms stay. */
+.wrap:has(> .cb-viewonly) :is(form[method="post"], a[href$="/new"], a[href*="/new?"], .adm-create-card, [data-dropzone]):not(.adm-side *, .cb-dock *, .adm-topbar *) { display: none !important; }
+/* Delete and remove buttons stay red, as everywhere in the admin. */
+:root .is-owner-app .btn.danger { color: var(--cb-down); background: var(--cb-down-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cb-down) 35%, transparent); }
+:root .is-owner-app .btn.danger:hover { background: var(--cb-down); color: #fff; }

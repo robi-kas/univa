@@ -27,6 +27,10 @@ const pw = await ask('Password (shown while you type): ');
 if (weakPassword(pw, [name, phone.slice(4)])) fail('Use at least 10 characters that are hard to guess.');
 const hash = await hashPassword(pw);
 if (user) { await run('UPDATE users SET password = ? WHERE id = ?', hash, user.id); await endSessions(user.id); }
-else await run("INSERT INTO users (role, name, phone, password, created_at) VALUES ('staff',?,?,?,?)", name, phone, hash, Date.now());
+else {
+  // Made on the command line by whoever runs the server: a super admin, who can then hand out other roles in /owner/team.
+  const made = await one<{ id: number }>("INSERT INTO users (role, name, phone, password, created_at) VALUES ('staff',?,?,?,?) RETURNING id", name, phone, hash, Date.now());
+  await run("INSERT INTO staff_roles (user_id, role, granted_at) VALUES (?, 'super', ?) ON CONFLICT DO NOTHING", made!.id, Date.now());
+}
 console.log(user ? 'Password changed. Everyone signed in to it is signed out.' : 'Account created. Sign in at /sign-in');
 process.exit(0);

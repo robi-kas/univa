@@ -16,7 +16,7 @@ process.env.DATA_DIR = dir; process.env.DATABASE_URL = spare.url; // before the 
 const { hashPassword, randomId, sha } = await import('../src/auth.ts');
 const { all, db, one, run } = await import('../src/db.ts');
 const PW = 'korean-teff-71-lamp';
-type Opt = { body?: Record<string, string | Blob | Blob[]>; cookie?: string; ip?: string; headers?: Record<string, string>; multipart?: boolean };
+type Opt = { body?: Record<string, string | string[] | Blob | Blob[]>; cookie?: string; ip?: string; headers?: Record<string, string>; multipart?: boolean };
 
 async function http(method: string, path: string, o: Opt = {}) {
   let body: FormData | URLSearchParams | undefined;
@@ -31,8 +31,10 @@ const get = (p: string, o?: Opt) => http('GET', p, o), post = (p: string, o?: Op
 const sid = (r: { headers: Headers }) => r.headers.getSetCookie().filter((c) => !/Max-Age=0/i.test(c)).map((c) => c.split(';')[0]).join('; ');
 type Row = Record<string, number | string | null>;
 const row = async (sql: string, ...p: (string | number)[]) => (await one<Row>(sql, ...p)) as Row;
-async function staff(phone: string) {
-  await run("INSERT INTO users (role, name, phone, password, created_at) VALUES ('staff',?,?,?,?)", 'Owner', `+251${phone.slice(1)}`, await hashPassword(PW), Date.now());
+/** A staff member with the given roles (a super admin unless told otherwise), signed in. */
+async function staff(phone: string, roles: string[] = ['super']) {
+  const u = await one<{ id: number }>("INSERT INTO users (role, name, phone, password, created_at) VALUES ('staff',?,?,?,?) RETURNING id", 'Owner', `+251${phone.slice(1)}`, await hashPassword(PW), Date.now());
+  for (const r of roles) await run('INSERT INTO staff_roles (user_id, role, granted_at) VALUES (?,?,?)', u!.id, r, Date.now());
   return sid(await post('/sign-in', { body: { id: phone, password: PW } }));
 }
 const photo = () => sharp({ create: { width: 300, height: 200, channels: 3, background: '#a33' } }).withExif({ IFD0: { Copyright: 'SECRETMARK' }, IFD3: { GPSLatitude: '9/1 1/1 0/1' } }).jpeg().toBuffer();
@@ -129,6 +131,69 @@ test('requests from other sites are refused', async () => {
   assert.equal((await http('DELETE', '/owner', { cookie: boss, headers: { origin: 'https://evil.example' } })).status, 403);
 });
 
+test('staff roles: each role opens only its pages, payments need finance, and the team is guarded', async () => {
+  const product = await staff('0911555001', ['product']), finance = await staff('0911555002', ['finance']), support = await staff('0911555003', ['support']);
+  const business = await staff('0911555004', ['business']), both = await staff('0911555005', ['product', 'marketing']), none = await staff('0911555006', []);
+  const st = async (p: string, cookie: string) => (await get(p, { cookie })).status;
+  // Pages: allowed ones open, the rest look like they do not exist.
+  for (const p of ['/owner/items', '/owner/categories', '/owner/compressor', '/owner/reviews', '/owner/dashboard']) assert.equal(await st(p, product), 200, `product ${p}`);
+  for (const p of ['/owner/banks', '/owner/settings', '/owner/team', '/owner/audit', '/owner/users', '/owner/rewards', '/owner/orders/export.csv']) assert.equal(await st(p, product), 404, `product ${p}`);
+  assert.equal((await get('/owner', { cookie: product })).loc, '/owner/dashboard', 'no orders: sent to a page they can open');
+  for (const p of ['/owner', '/owner/banks', '/owner/audit', '/owner/orders/export.csv']) assert.equal(await st(p, finance), 200, `finance ${p}`);
+  for (const p of ['/owner/items/new', '/owner/settings', '/owner/team']) assert.equal(await st(p, finance), 404, `finance ${p}`);
+  for (const p of ['/owner/rewards', '/owner/ads', '/owner/items']) assert.equal(await st(p, both), 200, `product+marketing ${p}`);
+  assert.equal(await st('/owner/banks', both), 404);
+  for (const p of ['/owner', '/owner/dashboard', '/owner/items']) assert.notEqual(await st(p, none), 200, 'staff with no roles open nothing');
+  assert.ok((await get('/owner/items', { cookie: business })).text.includes('View only'), 'view-only pages say so');
+  // The menu lists only what the role opens.
+  const menu = (await get('/owner/dashboard', { cookie: product })).text;
+  assert.ok(menu.includes('href="/owner/items"') && !menu.includes('href="/owner/banks"') && !menu.includes('href="/owner/team"'));
+  // Writes follow the same rules.
+  assert.equal((await post('/owner/money', { cookie: finance, body: { telebirr: '0911222222', telebirrName: 'X', confirm: PW } })).status, 404);
+  assert.equal((await post('/owner/items/new', { cookie: business, multipart: true, body: { ...draft, photos: await blob() } })).status, 404, 'business managers change nothing');
+  assert.equal((await add({ s0: '5' }, product)).title, draft.title, 'product managers add products');
+  // Confirming an order is a payment decision: finance yes, support no; support may still move delivery along.
+  const i = await add({ s0: '5' }, product), a = await paying(i.pid), b = await paying(i.pid);
+  assert.equal((await move(a, 'new', 'confirmed', support)).status, 404); assert.equal((await by(a)).status, 'new');
+  assert.equal((await post(`/owner/orders/${a}/refuse`, { cookie: support })).status, 404);
+  assert.equal((await move(a, 'new', 'confirmed', finance)).status, 303); assert.equal((await by(a)).status, 'confirmed');
+  assert.equal((await move(a, 'confirmed', 'done', support)).status, 303); assert.equal((await by(a)).status, 'done');
+  assert.equal((await post(`/owner/orders/${b}/delete`, { cookie: finance })).status, 404, 'only super admins delete orders');
+});
+test('the team page: super admins only, password every time, roles take effect, one super admin always stays', async () => {
+  const other = await staff('0911555101', ['admin']), boss2 = await staff('0911555102');
+  const team = (p: string, body: Record<string, string | string[]>, cookie = boss2) => post(`/owner/team${p}`, { cookie, body });
+  assert.equal((await get('/owner/team', { cookie: other })).status, 404, 'admins cannot manage the team');
+  assert.equal((await team('/add', { name: 'New Person', phone: '0911555103', password: 'long-enough-pass-1', roles: ['support'], confirm: PW }, other)).status, 404);
+  assert.equal((await team('/add', { name: 'New Person', phone: '0911555103', password: 'long-enough-pass-1', roles: ['support'], confirm: 'wrong-password' })).loc, '/owner/team?ok=teamBadConfirm');
+  assert.equal((await team('/add', { name: 'New Person', phone: '0911555103', password: 'short-pw1', roles: ['support'], confirm: PW })).loc, '/owner/team?ok=teamWeakPw', 'staff need 10 characters');
+  assert.equal((await team('/add', { name: 'New Person', phone: '0911555103', password: 'long-enough-pass-1', confirm: PW })).loc, '/owner/team?ok=teamPickRole');
+  assert.equal((await team('/add', { name: 'New Person', phone: '0911555103', password: 'long-enough-pass-1', roles: ['support', 'nonsense'], confirm: PW })).loc, '/owner/team?ok=teamAdded');
+  const added = await row("SELECT u.id, u.role, string_agg(r.role, ',') AS roles FROM users u JOIN staff_roles r ON r.user_id = u.id WHERE u.phone = '+251911555103' GROUP BY u.id");
+  assert.deepEqual([added.role, added.roles], ['staff', 'support']);
+  assert.equal((await row("SELECT count(*) AS n FROM audit_log WHERE action = 'team.add'")).n, 1);
+  // Changing roles signs the person out, and the new roles apply at the next sign-in.
+  const theirs = sid(await post('/sign-in', { body: { id: '0911555103', password: 'long-enough-pass-1' } }));
+  assert.equal((await get('/owner/items', { cookie: theirs })).status, 200);
+  assert.equal((await team(`/${added.id}/roles`, { roles: ['finance'], confirm: PW })).loc, '/owner/team?ok=teamSaved');
+  assert.equal((await get('/owner/items', { cookie: theirs })).status, 303, 'old session is gone');
+  // Making a customer staff: only customers, with a new strong password; Google sign-in is blocked for staff elsewhere.
+  const cust = await buyer({ phone: '0911555104' });
+  assert.equal((await team('/promote', { phone: '0911555104', password: 'another-long-pass-2', roles: ['marketing'], confirm: PW })).loc, '/owner/team?ok=teamAdded');
+  assert.equal((await get('/account', { cookie: cust })).status, 303, 'their old customer session ended');
+  assert.equal((await team('/promote', { phone: '0911555102', password: 'another-long-pass-2', roles: ['marketing'], confirm: PW })).loc, '/owner/team?ok=teamNotCustomer');
+  // Nobody changes their own roles, and the last super admin cannot be removed.
+  const self = await row("SELECT id FROM users WHERE phone = '+251911555102'");
+  assert.equal((await team(`/${self.id}/roles`, { roles: ['admin'], confirm: PW })).loc, '/owner/team?ok=teamSelf');
+  await run("DELETE FROM staff_roles WHERE role = 'super' AND user_id <> ?", self.id as number);
+  const otherId = await row("SELECT id FROM users WHERE phone = '+251911555101'");
+  await run("INSERT INTO staff_roles (user_id, role, granted_at) VALUES (?, 'super', ?)", otherId.id as number, Date.now());
+  const otherSid = sid(await post('/sign-in', { body: { id: '0911555101', password: PW } }));
+  assert.equal((await team(`/${self.id}/remove`, { confirm: PW }, otherSid)).loc, '/owner/team?ok=teamRemoved', 'one of two supers can go');
+  assert.equal((await team(`/${otherId.id}/remove`, { confirm: PW }, otherSid)).loc, '/owner/team?ok=teamSelf');
+  // Put the main test account back as a super admin for the tests that follow.
+  await run("INSERT INTO staff_roles (user_id, role, granted_at) SELECT id, 'super', ? FROM users WHERE phone = '+251911999999' ON CONFLICT DO NOTHING", Date.now());
+});
 test('the shop tools need a sign-in, every one of them', async () => {
   const i = await add(); await order(`${i.pid}.0.1`, 900); const o = (await lastOrder());
   for (const l of ['', '/am']) {

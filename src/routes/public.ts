@@ -25,6 +25,7 @@ import { steps, tgKey } from './account.ts';
 import { HELP, HELP_KEYS } from '../views/help.ts';
 import { crumbs, crumbsLd, eyebrow, field, glass, heroImg, heroSmall, icon, localPhone, page, verifiedBadge, view, type V } from '../views/layout.ts';
 import { filterQuery, grid, listing, searchBar } from '../views/shop.ts';
+import { can } from '../roles.ts';
 
 export const pub = new Hono<Env>();
 
@@ -425,7 +426,7 @@ async function itemPage(c: C, i: Item) {
     <ul class="rev-bars" aria-hidden="true">${dist.map((d) => html`<li><span class="rev-bar-lbl">${d.star}</span><span class="rev-bar-track"><span class="rev-bar-fill rev-fill-${d.step}"></span></span><span class="rev-bar-cnt">${d.cnt}</span></li>`)}</ul>
   </div>
   <ul class="rev-list">${reviews.map((r) => {
-    const canManage = !!viewer && (viewer.role === 'staff' || (r.user_id !== null && viewer.id === r.user_id));
+    const canManage = !!viewer && (can(c, 'reviews.edit') || (r.user_id !== null && viewer.id === r.user_id));
     const displayName = r.name || t('revBuyer');
     return html`<li class="rev-card" id="rev-${r.id}">
       <div class="rev-head">
@@ -849,7 +850,7 @@ async function orderPage(c: C, o: Order, e: Record<string, string> = {}, txn = '
     linesOf(o.id),
     o.status === 'done' ? one<{ id: number; user_id: number | null; rating: number; comment: string; created_at: number; updated_at: number }>('SELECT id, user_id, rating, comment, created_at, updated_at FROM order_reviews WHERE order_id = ?', o.id) : Promise.resolve(undefined),
   ]);
-  const canEditReview = !!review && !!who && (who.role === 'staff' || (review.user_id !== null && who.id === review.user_id));
+  const canEditReview = !!review && !!who && (can(c, 'reviews.edit') || (review.user_id !== null && who.id === review.user_id));
   const hasTicket = !!o.proof_at || o.status === 'confirmed' || o.status === 'done';
   const ticketCode = hasTicket ? (o.ticket_code || await ensureTicketCode(o.id)) : '';
   const pInfo = providerInfo(o.provider);
@@ -1048,7 +1049,7 @@ pub.get('/order/:key/ticket', async (c) => {
   const o = await theOrder(c);
   if (!o.proof_at && o.status === 'new') return c.redirect(view(c).u(`/order/${o.pid}`), 303);
   const who = c.get('account');
-  const full = !!who && (who.role === 'staff' || who.id === o.user_id);
+  const full = !!who && (can(c, 'orders.view') || who.id === o.user_id);
   return renderTicket(c, o, full);
 });
 
@@ -1079,7 +1080,7 @@ pub.get('/ticket/:code', async (c) => {
   const o = await orderByTicket(code);
   if (!o) return c.redirect(`${view(c).u('/ticket')}?code=${encodeURIComponent(code)}`, 302);
   const who = c.get('account');
-  const full = !!who && (who.role === 'staff' || who.id === o.user_id);
+  const full = !!who && (can(c, 'orders.view') || who.id === o.user_id);
   return renderTicket(c, o, full);
 });
 
@@ -1105,13 +1106,13 @@ pub.post('/review/:id{\\d+}/edit', async (c) => {
   const id = Number(c.req.param('id'));
   const r = await one<{ id: number; user_id: number | null; order_id: number }>('SELECT id, user_id, order_id FROM order_reviews WHERE id = ?', id);
   if (!r) throw new HTTPException(404);
-  if (who.role !== 'staff' && (r.user_id === null || who.id !== r.user_id)) throw new HTTPException(403);
+  if (!can(c, 'reviews.edit') && (r.user_id === null || who.id !== r.user_id)) throw new HTTPException(403);
   const f = await c.req.formData();
   const rating = Math.max(1, Math.min(5, Math.round(Number(str(f, 'rating', 2)) || 5)));
   const comment = clean(str(f, 'comment', 500));
   const next = localPath(str(f, 'next', 300), '/');
   await run('UPDATE order_reviews SET rating = ?, comment = ?, updated_at = ? WHERE id = ?', rating, comment, Date.now(), id);
-  if (who.role === 'staff') await logAudit(c, 'review.edit', `review:${id}`, `Order #${r.order_id} -> ${rating}★`);
+  if (can(c, 'reviews.edit')) await logAudit(c, 'review.edit', `review:${id}`, `Order #${r.order_id} -> ${rating}★`);
   return c.redirect(`${v.u(next)}?ok=revUpdated`, 303);
 });
 
@@ -1122,11 +1123,11 @@ pub.post('/review/:id{\\d+}/delete', async (c) => {
   const id = Number(c.req.param('id'));
   const r = await one<{ id: number; user_id: number | null; order_id: number }>('SELECT id, user_id, order_id FROM order_reviews WHERE id = ?', id);
   if (!r) throw new HTTPException(404);
-  if (who.role !== 'staff' && (r.user_id === null || who.id !== r.user_id)) throw new HTTPException(403);
+  if (!can(c, 'reviews.edit') && (r.user_id === null || who.id !== r.user_id)) throw new HTTPException(403);
   const f = await c.req.formData();
   const next = localPath(str(f, 'next', 300), '/');
   await run('DELETE FROM order_reviews WHERE id = ?', id);
-  if (who.role === 'staff') await logAudit(c, 'review.delete', `review:${id}`, `Order #${r.order_id} deleted`);
+  if (can(c, 'reviews.edit')) await logAudit(c, 'review.delete', `review:${id}`, `Order #${r.order_id} deleted`);
   return c.redirect(`${v.u(next)}?ok=revDeleted`, 303);
 });
 

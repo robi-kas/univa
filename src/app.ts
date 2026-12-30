@@ -17,6 +17,7 @@ import { owner } from './routes/owner.ts';
 import { files, pub } from './routes/public.ts';
 import { rewards } from './routes/rewards.ts';
 import { headers, originCheck } from './security.ts';
+import { NO_ACCESS } from './roles.ts';
 import { icon, page, view } from './views/layout.ts';
 
 export const app = new Hono<Env>();
@@ -28,6 +29,7 @@ app.use(async (c, next) => {
   c.set('lang', p === '/am' || p.startsWith('/am/') ? 'am' : 'en');
   c.set('account', null);
   c.set('user', null);
+  c.set('access', NO_ACCESS);
   c.set('newOrders', 0);
   c.set('bag', readBag(c));
   c.set('saved', readSaved(c));

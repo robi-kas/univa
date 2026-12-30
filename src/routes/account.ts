@@ -18,6 +18,7 @@ import { BadPhoto, MAX_AVATAR_BYTES, dropAvatar, storeAvatar } from '../photos.t
 import { HOUR, MIN, clearLimit, clientIp, limit, localPath } from '../security.ts';
 import { localPhone, oneLine, settings, str } from '../shop.ts';
 import { crumbs, field, icon, page, verifiedBadge, view, type V } from '../views/layout.ts';
+import { can } from '../roles.ts';
 
 /** Signing up, signing in, and where somebody wants to hear about their orders. */
 export const account = new Hono<Env>();
@@ -719,7 +720,7 @@ account.post('/account/notifications/read', async (c) => {
   const who = me(c), f = await c.req.formData(), id = Number(str(f, 'order_id', 16));
   const back = localPath(str(f, 'back', 200), '/account');
   if (Number.isInteger(id) && id > 0) {
-    const allowed = who.role === 'staff' || !!(await one('SELECT 1 FROM orders WHERE id = ? AND user_id = ?', id, who.id));
+    const allowed = can(c, 'orders.view') || !!(await one('SELECT 1 FROM orders WHERE id = ? AND user_id = ?', id, who.id));
     if (allowed) await markOrderRead(who.id, id);
   }
   if ((c.req.header('accept') || '').includes('application/json')) return c.json({ ok: true, id });

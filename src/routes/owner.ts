@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { Hono } from 'hono';
 import { html } from 'hono/html';
 import { HTTPException } from 'hono/http-exception';
-import { checkPassword, hashPassword, me, needUser, phoneNumber, randomId, weakPassword } from '../auth.ts';
+import { checkPassword, endSessions, hashPassword, me, needUser, phoneNumber, randomId, weakPassword } from '../auth.ts';
 import { CATEGORIES, CATEGORY_ICONS, CONDITIONS, allCategoryRows, cat, loadCategories } from '../catalog.ts';
 import { PROVIDERS, activePaymentAccounts, allPaymentAccounts, ensureDefaultPaymentAccount, paymentAccountById, providerInfo, type ProviderId } from '../banks.ts';
 import { CONTENT_KEYS, adById, allAds, allDeliveryZones, allHeroSlides, allSiteContent, dropBrandImage, heroSlideById, isVideoFile, logAudit, recentAudit, saveSiteContent, storeAdMedia, storeBrandImage } from '../cms.ts';
@@ -23,20 +23,30 @@ import { checkMail, dropMail, emailAddress, readMail, saveMail } from '../mail.t
 import { dropWa, readWa, saveWa, waNumber } from '../whatsapp.ts';
 import { eyebrow, field, icon, localPhone, page, uploadZone, verifiedBadge, view, type V } from '../views/layout.ts';
 import { HELP } from '../views/help.ts';
+import { STAFF_ROLES, can, canOpen, guard, isStaffRole, type Perm, type StaffRole } from '../roles.ts';
 
 /** Everything the shop does. Staff accounts are made on the command line only: signing up on the site never gives access here. */
 export const owner = new Hono<Env>();
 
 owner.use('/owner', needUser);
 owner.use('/owner/*', needUser);
+owner.use('/owner', guard);
+owner.use('/owner/*', guard);
 owner.use('/owner/*', async (c, next) => {
   if (c.req.method !== 'GET' && c.req.method !== 'HEAD') limit(`adm-write:${me(c).id}`, 120, MIN);
   return next();
 });
+/** Pages that can be seen with a view permission; changing anything there needs one of these. */
+const EDIT_PERMS: Record<string, Perm[]> = {
+  '/owner': ['orders.pay', 'orders.manage'], '/owner/items': ['items.edit'], '/owner/categories': ['items.edit'], '/owner/reviews': ['reviews.edit'],
+  '/owner/rewards': ['growth.edit'], '/owner/ads': ['growth.edit'], '/owner/brand': ['brand.edit', 'delivery.edit'], '/owner/users': ['users.edit'],
+  '/owner/banks': ['banks.edit'], '/owner/settings': ['settings.edit', 'money', 'integrations'],
+};
+const roleList = (c: C) => c.get('access').roles.map((r) => view(c).t(`role_${r}` as Key)).join(' · ') || 'Staff';
 const tabs = (c: C, on: string) => {
   const { t, u } = view(c);
   const who = c.get('user');
-  const due = c.get('newOrders');
+  const due = can(c, 'orders.view') ? c.get('newOrders') : 0;
   const init = (who?.name || 'A').trim().slice(0, 2).toUpperCase();
   const groups: { label: Key; items: { p: string; k: Key; ico: string; badge?: number }[] }[] = [
     { label: 'adminGrpOverview', items: [
@@ -55,14 +65,19 @@ const tabs = (c: C, on: string) => {
     ] },
     { label: 'adminGrpSystem', items: [
       { p: '/owner/users', k: 'usersTab', ico: 'users' },
+      { p: '/owner/team', k: 'teamTab', ico: 'shield' },
       { p: '/owner/reviews', k: 'revTab', ico: 'star' },
       { p: '/owner/brand', k: 'cmsTabBrand', ico: 'sliders' },
       { p: '/owner/audit', k: 'cmsTabAudit', ico: 'shield' },
       { p: '/owner/settings', k: 'settings', ico: 'lock' },
     ] },
   ];
-  const activeItem = groups.flatMap((g) => g.items).find((it) => it.p === on);
-  const activeGroup = groups.find((g) => g.items.some((it) => it.p === on));
+  // Everybody sees only the pages their roles open.
+  for (const g of groups) g.items = g.items.filter((it) => canOpen(c, it.p));
+  const shown = groups.filter((g) => g.items.length);
+  const activeItem = shown.flatMap((g) => g.items).find((it) => it.p === on);
+  const activeGroup = shown.find((g) => g.items.some((it) => it.p === on));
+  const edit = EDIT_PERMS[on], viewOnly = !!edit && !can(c, ...edit);
   return html`<div class="cb-mesh" aria-hidden="true"><i></i><i></i><i></i></div>
   <div class="adm-mobile-bar">
     <button type="button" class="adm-burger" aria-label="${t('adminToggleSide')}" data-adm-open>${icon('menu')}</button>
@@ -80,7 +95,7 @@ const tabs = (c: C, on: string) => {
       </nav>
     </div>
     <div class="adm-topbar-r">
-      <a class="adm-top-pill" href="${u('/owner')}">${icon('search')}<span>${t('orders')}</span>${due ? html`<b class="adm-top-count">${due}</b>` : ''}</a>
+      ${canOpen(c, '/owner') ? html`<a class="adm-top-pill" href="${u('/owner')}">${icon('search')}<span>${t('orders')}</span>${due ? html`<b class="adm-top-count">${due}</b>` : ''}</a>` : ''}
       <a class="adm-top-store" href="${u('/')}" target="_blank" rel="noopener noreferrer">${icon('store')}<span>Live store</span></a>
       <button type="button" class="adm-top-icon" data-theme-toggle aria-label="${t('themeLabel')}"><span class="ico-moon">${icon('moon')}</span><span class="ico-sun">${icon('sun')}</span></button>
       <a class="adm-top-user" href="${u('/account')}" title="${who?.name ?? 'Admin'}">
@@ -98,7 +113,7 @@ const tabs = (c: C, on: string) => {
       <button type="button" class="adm-close-btn" aria-label="${t('adminToggleSide')}" data-adm-close>${icon('x')}</button>
     </div>
     <nav class="adm-nav">
-      ${groups.map((g) => html`<div class="adm-group">
+      ${shown.map((g) => html`<div class="adm-group">
         <span class="adm-grp-lbl">${t(g.label)}</span>
         ${g.items.map((it) => html`<a class="adm-link${it.p === on ? ' on' : ''}" href="${u(it.p)}" data-tip="${t(it.k)}" aria-label="${t(it.k)}${it.badge ? ` (${it.badge})` : ''}"${it.p === on ? html` aria-current="page"` : ''}>
           <span class="adm-ico">${icon(it.ico)}</span>
@@ -110,7 +125,7 @@ const tabs = (c: C, on: string) => {
     <div class="adm-foot">
       <a class="adm-user" href="${u('/account')}">
         ${who?.avatar ? html`<img class="adm-av-img" src="/avatar/${who.avatar}" width="36" height="36" alt="">` : html`<span class="adm-av">${init}</span>`}
-        <span class="adm-user-txt"><b>${who?.name ?? 'Admin'}</b><small>Staff</small></span>
+        <span class="adm-user-txt"><b>${who?.name ?? 'Admin'}</b><small>${roleList(c)}</small></span>
       </a>
       <div class="adm-foot-acts">
         <button type="button" class="adm-theme-btn" data-theme-toggle aria-label="${t('themeLabel')}"><span class="ico-moon">${icon('moon')}</span><span class="ico-sun">${icon('sun')}</span></button>
@@ -126,10 +141,11 @@ const tabs = (c: C, on: string) => {
       <span class="cb-tab-ink" aria-hidden="true"></span>
     </div>
   </nav>` : ''}
+  ${viewOnly ? html`<p class="cb-viewonly" role="note">${icon('eye')}<span>${t('viewOnly')}</span></p>` : ''}
   <nav class="cb-dock" aria-label="${t('shopPanel')}">
-    <a class="cb-dock-btn${on === '/owner/dashboard' ? ' on' : ''}" href="${u('/owner/dashboard')}" aria-label="${t('dashTab')}"${on === '/owner/dashboard' ? html` aria-current="page"` : ''}>${icon('dashboard')}</a>
-    <a class="cb-dock-btn${on === '/owner' ? ' on' : ''}" href="${u('/owner')}" aria-label="${t('orders')}${due ? ` (${due})` : ''}"${on === '/owner' ? html` aria-current="page"` : ''}>${icon('box')}${due ? html`<b class="cb-dock-n">${due}</b>` : ''}</a>
-    <a class="cb-dock-btn${on === '/owner/items' ? ' on' : ''}" href="${u('/owner/items')}" aria-label="${t('myItems')}"${on === '/owner/items' ? html` aria-current="page"` : ''}>${icon('shirt')}</a>
+    ${canOpen(c, '/owner/dashboard') ? html`<a class="cb-dock-btn${on === '/owner/dashboard' ? ' on' : ''}" href="${u('/owner/dashboard')}" aria-label="${t('dashTab')}"${on === '/owner/dashboard' ? html` aria-current="page"` : ''}>${icon('dashboard')}</a>` : ''}
+    ${canOpen(c, '/owner') ? html`<a class="cb-dock-btn${on === '/owner' ? ' on' : ''}" href="${u('/owner')}" aria-label="${t('orders')}${due ? ` (${due})` : ''}"${on === '/owner' ? html` aria-current="page"` : ''}>${icon('box')}${due ? html`<b class="cb-dock-n">${due}</b>` : ''}</a>` : ''}
+    ${canOpen(c, '/owner/items') ? html`<a class="cb-dock-btn${on === '/owner/items' ? ' on' : ''}" href="${u('/owner/items')}" aria-label="${t('myItems')}"${on === '/owner/items' ? html` aria-current="page"` : ''}>${icon('shirt')}</a>` : ''}
     <span class="cb-dock-sep" aria-hidden="true"></span>
     <button type="button" class="cb-dock-btn" data-adm-open aria-label="${t('cbOpenMenu')}">${icon('menu')}</button>
     <button type="button" class="cb-dock-btn" data-theme-toggle aria-label="${t('themeLabel')}"><span class="ico-moon">${icon('moon')}</span><span class="ico-sun">${icon('sun')}</span></button>
@@ -454,6 +470,8 @@ owner.post('/owner/orders/:pid', async (c) => {
   const f = await c.req.formData(), o = await orderBy(c.req.param('pid')), from = STATUSES.find((s) => s === str(f, 'from')), to = STATUSES.find((s) => s === str(f, 'to'));
   if (!o) throw new HTTPException(404);
   if (!from || !to) throw new HTTPException(400);
+  // Confirming an order says it is paid: that is a payment decision, not an ordinary move.
+  if (!can(c, to === 'confirmed' ? 'orders.pay' : 'orders.manage')) throw new HTTPException(404);
   const r = await moveOrder(o, from, to);
   if (r === 'ok') {
     if (to === 'confirmed') await onOrderConfirmedRewards(o).catch(() => {});
@@ -1818,7 +1836,7 @@ owner.get('/owner/dashboard', async (c) => {
         <div class="cb-tile-fig">${fig(value, isMoney)}<p class="cb-tile-meta">${cbDelta(v, d)}<span>${t('cbVsPrev')}</span></p></div>
         <div class="cb-tile-viz">${viz}</div>
       </div>
-      <a class="cb-tile-more" href="${u(more)}">${t(moreLbl)}</a>
+      ${canOpen(c, more) ? html`<a class="cb-tile-more" href="${u(more)}">${t(moreLbl)}</a>` : html`<span class="cb-tile-more is-plain">${t('cbLast30')}</span>`}
     </article>`;
 
   /* the gauge: of the orders that are settled one way or the other, how many were paid */
@@ -1865,21 +1883,21 @@ owner.get('/owner/dashboard', async (c) => {
   const body = html`<div class="wrap cb-dash">${tabs(c, '/owner/dashboard')}
     <div class="cb-head">
       <h1 class="cb-rise" data-cb-rise>${t('dashTab')}</h1>
-      <a class="cb-live${due ? '' : ' is-calm'}" href="${u('/owner')}"><span class="cb-ping" aria-hidden="true"></span>${due ? t('cbNeedLook', { n: due }) : t('cbAllClear')}</a>
+      ${can(c, 'orders.view') ? html`<a class="cb-live${due ? '' : ' is-calm'}" href="${u('/owner')}"><span class="cb-ping" aria-hidden="true"></span>${due ? t('cbNeedLook', { n: due }) : t('cbAllClear')}</a>` : ''}
     </div>
     <div class="cb-bar">
       <p class="cb-faint cb-when">${icon('clock')}<span>${t('cbLast30')}</span></p>
       <nav class="dash-shortcuts" aria-label="Quick tools">
-        <a class="dash-sc-pill" href="${u('/owner/compressor')}">${icon('sliders')}<span>${t('compTab')}</span></a>
-        <a class="dash-sc-pill" href="${u('/owner/reviews')}">${icon('star')}<span>${t('revTab')}</span></a>
-        <a class="dash-sc-pill" href="${u('/owner/rewards')}#promos">${icon('tag')}<span>Promo Codes</span></a>
-        <a class="dash-sc-pill" href="${u('/owner/brand')}">${icon('store')}<span>${t('cmsTabBrand')}</span></a>
-        <a class="dash-sc-pill" href="${u('/owner/ads')}">${icon('megaphone')}<span>${t('adsTab')}</span></a>
+        ${canOpen(c, '/owner/compressor') ? html`<a class="dash-sc-pill" href="${u('/owner/compressor')}">${icon('sliders')}<span>${t('compTab')}</span></a>` : ''}
+        ${canOpen(c, '/owner/reviews') ? html`<a class="dash-sc-pill" href="${u('/owner/reviews')}">${icon('star')}<span>${t('revTab')}</span></a>` : ''}
+        ${canOpen(c, '/owner/rewards') ? html`<a class="dash-sc-pill" href="${u('/owner/rewards')}#promos">${icon('tag')}<span>Promo Codes</span></a>` : ''}
+        ${canOpen(c, '/owner/brand') ? html`<a class="dash-sc-pill" href="${u('/owner/brand')}">${icon('store')}<span>${t('cmsTabBrand')}</span></a>` : ''}
+        ${canOpen(c, '/owner/ads') ? html`<a class="dash-sc-pill" href="${u('/owner/ads')}">${icon('megaphone')}<span>${t('adsTab')}</span></a>` : ''}
       </nav>
       <div class="acts">
-        <a class="btn" href="${u('/owner/items/new')}">${icon('plus')}<span>${t('addItem')}</span></a>
-        <a class="btn" href="/owner/orders/export.csv">${icon('upload')}<span>${t('cbExport')}</span></a>
-        <a class="btn main" href="${u('/owner')}">${icon('box')}<span>${t('orders')}</span></a>
+        ${can(c, 'items.edit') ? html`<a class="btn" href="${u('/owner/items/new')}">${icon('plus')}<span>${t('addItem')}</span></a>` : ''}
+        ${can(c, 'orders.export') ? html`<a class="btn" href="/owner/orders/export.csv">${icon('upload')}<span>${t('cbExport')}</span></a>` : ''}
+        ${can(c, 'orders.view') ? html`<a class="btn main" href="${u('/owner')}">${icon('box')}<span>${t('orders')}</span></a>` : ''}
       </div>
     </div>
 
@@ -1895,7 +1913,7 @@ owner.get('/owner/dashboard', async (c) => {
         <header class="cb-card-h"><h2>${t('cbPayRate')} ${cbInfo(t('cbPayTip'))}</h2></header>
         ${cbGauge(v, score, scoreD)}
         <div class="cb-perf-note"><h3>${t(noteH)}</h3><p>${t(noteP)}</p></div>
-        <a class="cb-perf-link" href="${u('/owner')}">${t('cbReview')} ${icon('arrow')}</a>
+        ${canOpen(c, '/owner') ? html`<a class="cb-perf-link" href="${u('/owner')}">${t('cbReview')} ${icon('arrow')}</a>` : ''}
       </section>
 
       <section class="cb-pane cb-revcard cb-in" data-cb-i="5" aria-label="${t('cbRevChart')}">
@@ -1966,20 +1984,20 @@ owner.get('/owner/dashboard', async (c) => {
         ${topItems.length ? html`<ul class="lines">${topItems.map((it) => html`<li><span>${it.title} <small class="soft">×${it.qty}</small></span><b>${money(lang, it.rev)}</b></li>`)}</ul>` : html`<p class="soft">—</p>`}
       </section>
       <section class="cms-card"><h2>${t('dashLowStock')}</h2>
-        ${lowStock.length ? html`<ul class="lines">${lowStock.map((it) => html`<li><a href="${u(`/owner/items/${it.pid}`)}">${it.title} · ${sizeName(lang, it.size)}</a><b class="${it.qty === 0 ? 'err' : ''}">${it.qty}</b></li>`)}</ul>` : html`<p class="soft">All stocked ✓</p>`}
+        ${lowStock.length ? html`<ul class="lines">${lowStock.map((it) => html`<li>${can(c, 'items.view') ? html`<a href="${u(`/owner/items/${it.pid}`)}">${it.title} · ${sizeName(lang, it.size)}</a>` : html`<span>${it.title} · ${sizeName(lang, it.size)}</span>`}<b class="${it.qty === 0 ? 'err' : ''}">${it.qty}</b></li>`)}</ul>` : html`<p class="soft">All stocked ✓</p>`}
       </section>
       <section class="cms-card"><h2>${t('dashReferrals')}</h2>
         <div class="dash-ref-row">
           <div class="dash-kpi mini"><small>${t('rwPending')}</small><b>${refStats?.pending ?? 0}</b></div>
           <div class="dash-kpi mini"><small>${t('rwQualified')}</small><b>${refStats?.qualified ?? 0}</b></div>
         </div>
-        <a class="text-link" href="${u('/owner/rewards')}">${t('rwTab')} ${icon('arrow')}</a>
+        ${canOpen(c, '/owner/rewards') ? html`<a class="text-link" href="${u('/owner/rewards')}">${t('rwTab')} ${icon('arrow')}</a>` : ''}
       </section>
       <section class="cms-card"><h2>${t('dashSegments')}</h2>${barList(segments, maxSeg, 'p_')}</section>
       <section class="cms-card"><h2>${t('dashSources')}</h2>${barList(sources, maxSrc, 's_')}</section>
     </div>
     <section class="cms-card dash-ad-card">
-      <div class="section-heading"><h2>${t('dashAdPerf')}</h2><a class="text-link" href="${u('/owner/ads')}">${t('adsTab')} ${icon('arrow')}</a></div>
+      <div class="section-heading"><h2>${t('dashAdPerf')}</h2>${canOpen(c, '/owner/ads') ? html`<a class="text-link" href="${u('/owner/ads')}">${t('adsTab')} ${icon('arrow')}</a>` : ''}</div>
       ${adRows.length ? html`<ul class="lines">${adRows.slice(0, 6).map((ad) => {
         const ctr = ad.impressions ? ((ad.clicks / ad.impressions) * 100).toFixed(1) : '0.0';
         return html`<li><span><b>${ad.title_en}</b> <small class="soft">(${ad.kind} · ${ad.scope})</small></span><b>${ad.impressions} views · ${ad.clicks} clicks · ${ctr}% CTR</b></li>`;
@@ -2176,22 +2194,11 @@ owner.get('/owner/users', async (c) => {
   const body = html`<div class="wrap">${tabs(c, '/owner/users')}
     <h1>${t('usersHead')}</h1>
     <p class="soft">${t('usersNote')}</p>
-    <details class="cms-card adm-create-card">
-      <summary class="adm-create-sum">
-        <span class="adm-create-ico">${icon('shield')}</span>
-        <span><b>${t('uAddAdmin')}</b><small>${t('uAddAdminSub')}</small></span>
-        <span class="cms-edit-pill">${icon('plus')}<span>${t('uAddAdmin')}</span></span>
-      </summary>
-      <form method="post" action="${u('/owner/users/admin')}" class="stack cms-subform">
-        <div class="cms-cols-2">
-          ${field(v, { id: 'adm-name', name: 'name', label: t('name'), required: true, attrs: 'maxlength="50" autocomplete="name" placeholder="Full name"' })}
-          ${field(v, { id: 'adm-phone', name: 'phone', label: t('phone'), type: 'tel', required: true, attrs: 'maxlength="20" autocomplete="off" placeholder="09..."' })}
-          ${field(v, { id: 'adm-email', name: 'email', label: t('email'), type: 'email', attrs: 'maxlength="120" autocomplete="off" placeholder="admin@email.com (optional)"' })}
-          ${field(v, { id: 'adm-pw', name: 'password', label: t('password'), type: 'password', hint: t('passwordHint8'), required: true, attrs: 'minlength="8" maxlength="200" autocomplete="new-password"' })}
-        </div>
-        <button class="btn main">${icon('shield')}<span>${t('uAdminCreateBtn')}</span></button>
-      </form>
-    </details>
+    ${can(c, 'team.manage') ? html`<a class="cms-card adm-create-card cb-team-link" href="${u('/owner/team')}">
+      <span class="adm-create-ico">${icon('shield')}</span>
+      <span><b>${t('teamTab')}</b><small>${t('teamLinkSub')}</small></span>
+      <span class="cms-edit-pill">${icon('arrow')}</span>
+    </a>` : ''}
     <form method="get" action="${u('/owner/users')}" class="u-filter">
       <input name="q" value="${q}" placeholder="${t('uSearch')}" maxlength="80">
       <select name="role">
@@ -2210,7 +2217,7 @@ owner.get('/owner/users', async (c) => {
             ${row.avatar ? html`<img class="u-av" src="/avatar/${row.avatar}" width="44" height="44" alt="">` : html`<span class="u-av is-init">${(row.name || 'U').trim().slice(0, 2).toUpperCase()}</span>`}
             <div>
               <b class="u-name-line">${row.name}${row.verified_buyer ? html` ${verifiedBadge(t('verBuyerBadge'))}` : ''}${row.id === me(c).id ? html` <span class="st new">${t('uYouTag')}</span>` : ''}</b>
-              <span class="st ${row.role === 'staff' ? 'confirmed' : 'new'}">${row.role === 'staff' ? 'admin' : 'customer'}</span>
+              <span class="st ${row.role === 'staff' ? 'confirmed' : 'new'}">${t(row.role === 'staff' ? 'acctStaff' : 'acctMember')}</span>
               <span class="st ${verified ? 'confirmed' : 'cancelled'}">${t(verified ? 'verBadge' : 'verUnverified')}</span>
               ${suspended ? html`<span class="st cancelled">${t('uSuspended')}</span>` : ''}
               <p class="soft">${localPhone(row.phone)}${row.email ? ` · ${row.email}` : ''} · ${ago(v.lang, row.created_at)}</p>
@@ -2227,17 +2234,14 @@ owner.get('/owner/users', async (c) => {
           ${row.source && isKey(`s_${row.source}`) ? html`<span>via ${t(`s_${row.source}` as Key)}</span>` : row.source ? html`<span>via ${row.source}</span>` : ''}
           ${row.shop_pref && isKey(`sp_${row.shop_pref}`) ? html`<span>${t(`sp_${row.shop_pref}` as Key)}</span>` : row.shop_pref ? html`<span>${row.shop_pref}</span>` : ''}
         </div>
-        ${row.id !== me(c).id ? html`<div class="u-acts">
+        ${row.id !== me(c).id && can(c, 'users.edit') ? html`<div class="u-acts">
           <form method="post" action="${u(`/owner/users/${row.id}/coins`)}" class="u-coin-form">
             <input type="number" name="delta" min="-10000" max="10000" step="1" placeholder="${t('uCoinsDelta')}" required>
             <input name="reason" maxlength="80" placeholder="${t('uCoinsReason')}">
             <button class="btn">${t('uAdjustBtn')}</button>
           </form>
           <div class="u-acts-end">
-            <form method="post" action="${u(`/owner/users/${row.id}/role`)}" data-confirm="${t(row.role === 'staff' ? 'uAdminConfirmRemove' : 'uAdminConfirmMake')}">
-              <input type="hidden" name="role" value="${row.role === 'staff' ? 'customer' : 'staff'}">
-              <button class="btn ${row.role === 'staff' ? '' : 'main'}">${icon('shield')}<span>${t(row.role === 'staff' ? 'uRemoveAdmin' : 'uMakeAdmin')}</span></button>
-            </form>
+            ${row.role === 'staff' && can(c, 'team.manage') ? html`<a class="btn" href="${u('/owner/team')}">${icon('shield')}<span>${t('teamTab')}</span></a>` : ''}
             ${row.role !== 'staff' ? html`<form method="post" action="${u(`/owner/users/${row.id}/status`)}" data-confirm="${t(suspended ? 'uActivate' : 'uSuspend')}: ${row.name}">
               <input type="hidden" name="status" value="${suspended ? 'active' : 'suspended'}">
               <button class="btn ${suspended ? 'main' : ''}">${t(suspended ? 'uActivate' : 'uSuspend')}</button>
@@ -2251,40 +2255,6 @@ owner.get('/owner/users', async (c) => {
     })}</ul>
   </div>`;
   return page(c, { title: t('usersTab'), path: '/owner/users', body });
-});
-
-owner.post('/owner/users/admin', async (c) => {
-  const f = await c.req.formData();
-  const name = oneLine(str(f, 'name', 80));
-  const phone = phoneNumber(str(f, 'phone', 30).trim());
-  const rawEmail = str(f, 'email', 130).trim();
-  const email = rawEmail ? emailAddress(rawEmail) : '';
-  const pw = str(f, 'password', 201);
-  if (name.length < 2 || name.length > 50 || !phone || email === null || weakPassword(pw, [name, phone.slice(4)], 8)) {
-    return c.redirect(view(c).u('/owner/users?ok=adminBad'), 303);
-  }
-  const refCode = randomId(6).toUpperCase();
-  const made = await one<{ id: number }>(
-    "INSERT INTO users (role, name, phone, email, password, ref_code, created_at) VALUES ('staff', ?, ?, ?, ?, ?, ?) ON CONFLICT (phone) DO NOTHING RETURNING id",
-    name, phone, email, await hashPassword(pw), refCode, Date.now(),
-  );
-  if (!made) return c.redirect(view(c).u('/owner/users?ok=adminExists'), 303);
-  await logAudit(c, 'user.admin_create', `user:${made.id}`, `${name} (${phone})`);
-  return c.redirect(view(c).u('/owner/users?ok=adminAdded'), 303);
-});
-
-owner.post('/owner/users/:id{\\d+}/role', async (c) => {
-  const id = Number(c.req.param('id'));
-  if (id === me(c).id) return c.redirect(view(c).u('/owner/users'), 303);
-  const f = await c.req.formData();
-  const nextRole = str(f, 'role', 16) === 'staff' ? 'staff' : 'customer';
-  const target = await one<{ id: number; name: string; role: string }>('SELECT id, name, role FROM users WHERE id = ?', id);
-  if (target && target.role !== nextRole) {
-    await run('UPDATE users SET role = ? WHERE id = ?', nextRole, id);
-    if (nextRole === 'customer') await run('DELETE FROM sessions WHERE user_id = ?', id);
-    await logAudit(c, nextRole === 'staff' ? 'user.promote' : 'user.demote', `user:${id}`, `${target.name} -> ${nextRole}`);
-  }
-  return c.redirect(view(c).u('/owner/users?ok=roleUpdated'), 303);
 });
 
 owner.post('/owner/users/:id{\\d+}/status', async (c) => {
@@ -2320,6 +2290,168 @@ owner.post('/owner/users/:id{\\d+}/delete', async (c) => {
     await logAudit(c, 'user.delete', `user:${id}`, victim.name);
   }
   return c.redirect(view(c).u('/owner/users?ok=deleted'), 303);
+});
+
+/* ---------- Team: who runs the shop, with which roles (super admins only) ---------- */
+type Mate = { id: number; name: string; phone: string; email: string; avatar: string; created_at: number; roles: string | null };
+const rolesFrom = (f: FormData): StaffRole[] => [...new Set(f.getAll('roles').map(String).filter(isStaffRole))];
+/** Every change here needs the super admin's own password again; guessing is limited like the money settings. */
+async function confirmedHere(c: C, f: FormData) {
+  const user = me(c);
+  limit(`confirm:${user.id}`, 8, 15 * MIN);
+  return checkPassword(str(f, 'confirm', 201), (await one<{ password: string }>('SELECT password FROM users WHERE id = ?', user.id))?.password);
+}
+/** Active super admins other than this person: there must always be one left. */
+const otherSupers = async (id: number) => (await one<{ n: number }>(
+  "SELECT count(*) AS n FROM staff_roles r JOIN users u ON u.id = r.user_id WHERE r.role = 'super' AND u.role = 'staff' AND u.status = 'active' AND u.id <> ?", id))?.n ?? 0;
+const grant = async (userId: number, roles: StaffRole[], by: number) => {
+  for (const r of roles) await run('INSERT INTO staff_roles (user_id, role, granted_by, granted_at) VALUES (?,?,?,?) ON CONFLICT DO NOTHING', userId, r, by, Date.now());
+};
+const teamBack = (c: C, ok: string) => c.redirect(view(c).u(`/owner/team?ok=${ok}`), 303);
+
+const roleBoxes = (v: V, idp: string, on: string[] = []) => html`<fieldset class="cb-roles">
+  <legend>${v.t('teamRoles')}</legend>
+  ${STAFF_ROLES.map((r) => html`<label class="cb-role"><input type="checkbox" name="roles" value="${r}" id="${idp}-${r}"${on.includes(r) ? ' checked' : ''}>
+    <span><b>${v.t(`role_${r}` as Key)}</b><small>${v.t(`roleDesc_${r}` as Key)}</small></span></label>`)}
+</fieldset>`;
+const confirmField = (v: V, id: string) => field(v, { id, name: 'confirm', label: v.t('teamConfirm'), type: 'password', required: true, attrs: 'maxlength="200" autocomplete="current-password"' });
+
+owner.get('/owner/team', async (c) => {
+  const v = view(c), { t, u } = v, self = me(c).id;
+  const mates = await all<Mate>(
+    `SELECT u.id, u.name, u.phone, u.email, u.avatar, u.created_at, string_agg(r.role, ',' ORDER BY r.role) AS roles
+     FROM users u LEFT JOIN staff_roles r ON r.user_id = u.id WHERE u.role = 'staff' GROUP BY u.id ORDER BY u.created_at`);
+  const body = html`<div class="wrap">${tabs(c, '/owner/team')}
+    <div class="dash-page-head"><div><h1>${t('teamTab')}</h1><p class="soft">${t('teamSub')}</p></div></div>
+    <div class="cb-team-grid">
+      <details class="cms-card adm-create-card">
+        <summary class="adm-create-sum"><span class="adm-create-ico">${icon('plus')}</span><span><b>${t('teamAdd')}</b><small>${t('teamAddSub')}</small></span></summary>
+        <form method="post" action="${u('/owner/team/add')}" class="stack cms-subform">
+          <div class="cms-cols-2">
+            ${field(v, { id: 'tm-name', name: 'name', label: t('name'), required: true, attrs: 'maxlength="50" autocomplete="off"' })}
+            ${field(v, { id: 'tm-phone', name: 'phone', label: t('phone'), type: 'tel', required: true, attrs: 'maxlength="20" autocomplete="off" placeholder="09..."' })}
+            ${field(v, { id: 'tm-email', name: 'email', label: t('email'), type: 'email', attrs: 'maxlength="120" autocomplete="off"' })}
+            ${field(v, { id: 'tm-pw', name: 'password', label: t('teamTheirPw'), type: 'password', hint: t('passwordHint'), required: true, attrs: 'minlength="10" maxlength="200" autocomplete="new-password"' })}
+          </div>
+          ${roleBoxes(v, 'tm-add')}
+          ${confirmField(v, 'tm-add-confirm')}
+          <button class="btn main">${icon('shield')}<span>${t('teamAddBtn')}</span></button>
+        </form>
+      </details>
+      <details class="cms-card adm-create-card">
+        <summary class="adm-create-sum"><span class="adm-create-ico">${icon('users')}</span><span><b>${t('teamPromote')}</b><small>${t('teamPromoteSub')}</small></span></summary>
+        <form method="post" action="${u('/owner/team/promote')}" class="stack cms-subform">
+          <div class="cms-cols-2">
+            ${field(v, { id: 'tp-phone', name: 'phone', label: t('phone'), type: 'tel', required: true, attrs: 'maxlength="20" autocomplete="off" placeholder="09..."' })}
+            ${field(v, { id: 'tp-pw', name: 'password', label: t('teamNewPw'), type: 'password', hint: t('teamNewPwHint'), required: true, attrs: 'minlength="10" maxlength="200" autocomplete="new-password"' })}
+          </div>
+          ${roleBoxes(v, 'tm-pro')}
+          ${confirmField(v, 'tm-pro-confirm')}
+          <button class="btn main">${icon('shield')}<span>${t('teamPromoteBtn')}</span></button>
+        </form>
+      </details>
+    </div>
+    <ul class="u-list cb-team-list">${mates.map((m) => {
+      const roles = (m.roles ?? '').split(',').filter(Boolean), you = m.id === self;
+      return html`<li class="u-card">
+        <div class="u-card-top"><div class="u-id-row">
+          ${m.avatar ? html`<img class="u-av" src="/avatar/${m.avatar}" width="44" height="44" alt="">` : html`<span class="u-av is-init">${initialsOf(m.name)}</span>`}
+          <div>
+            <b class="u-name-line">${m.name}${you ? html` <span class="st new">${t('uYouTag')}</span>` : ''}</b>
+            <p class="cb-role-chips">${roles.length ? roles.map((r) => html`<span class="st${r === 'super' ? ' confirmed' : ''}">${isStaffRole(r) ? t(`role_${r}` as Key) : r}</span>`) : html`<span class="st cancelled">${t('teamNoRoles')}</span>`}</p>
+            <p class="soft">${localPhone(m.phone)}${m.email ? ` · ${m.email}` : ''} · ${ago(v.lang, m.created_at)}</p>
+          </div>
+        </div></div>
+        ${you ? html`<p class="soft">${t('teamSelfNote')}</p>` : html`<details class="cb-team-edit">
+          <summary class="btn">${icon('sliders')}<span>${t('teamEdit')}</span></summary>
+          <form method="post" action="${u(`/owner/team/${m.id}/roles`)}" class="stack">
+            ${roleBoxes(v, `tm-${m.id}`, roles)}
+            ${confirmField(v, `tm-${m.id}-confirm`)}
+            <button class="btn main">${t('teamSave')}</button>
+          </form>
+          <form method="post" action="${u(`/owner/team/${m.id}/remove`)}" class="stack cb-team-remove" data-confirm="${t('teamRemoveAsk', { n: m.name })}">
+            ${confirmField(v, `tm-${m.id}-confirm2`)}
+            <button class="btn danger">${t('teamRemove')}</button>
+          </form>
+        </details>`}
+      </li>`;
+    })}</ul>
+  </div>`;
+  return page(c, { title: t('teamTab'), path: '/owner/team', body });
+});
+
+owner.post('/owner/team/add', async (c) => {
+  const f = await c.req.formData(), by = me(c).id;
+  const name = oneLine(str(f, 'name', 80)), phone = phoneNumber(str(f, 'phone', 30).trim()), rawEmail = str(f, 'email', 130).trim(), email = rawEmail ? emailAddress(rawEmail) : '';
+  const pw = str(f, 'password', 201), roles = rolesFrom(f);
+  if (!(await confirmedHere(c, f))) return teamBack(c, 'teamBadConfirm');
+  if (name.length < 2 || name.length > 50 || !phone || email === null) return teamBack(c, 'teamBadForm');
+  if (!roles.length) return teamBack(c, 'teamPickRole');
+  if (weakPassword(pw, [name, phone.slice(4)])) return teamBack(c, 'teamWeakPw'); // staff: 10 characters or more
+  const hash = await hashPassword(pw); // before the transaction: it is slow on purpose
+  const made = await tx(async () => {
+    const u = await one<{ id: number }>("INSERT INTO users (role, name, phone, email, password, ref_code, created_at) VALUES ('staff', ?, ?, ?, ?, ?, ?) ON CONFLICT (phone) DO NOTHING RETURNING id",
+      name, phone, email, hash, randomId(6).toUpperCase(), Date.now());
+    if (u) await grant(u.id, roles, by);
+    return u;
+  });
+  if (!made) return teamBack(c, 'teamExists');
+  await logAudit(c, 'team.add', `user:${made.id}`, `${name} (${phone}): ${roles.join(', ')}`);
+  return teamBack(c, 'teamAdded');
+});
+
+owner.post('/owner/team/promote', async (c) => {
+  const f = await c.req.formData(), by = me(c).id, phone = phoneNumber(str(f, 'phone', 30).trim()), pw = str(f, 'password', 201), roles = rolesFrom(f);
+  if (!(await confirmedHere(c, f))) return teamBack(c, 'teamBadConfirm');
+  if (!phone) return teamBack(c, 'teamBadForm');
+  if (!roles.length) return teamBack(c, 'teamPickRole');
+  const target = await one<{ id: number; name: string; role: string }>('SELECT id, name, role FROM users WHERE phone = ?', phone);
+  if (!target || target.role !== 'customer') return teamBack(c, 'teamNotCustomer');
+  // A customer password may be as short as 8: staff accounts get a new one that meets the staff rule.
+  if (weakPassword(pw, [target.name, phone.slice(4)])) return teamBack(c, 'teamWeakPw');
+  const hash = await hashPassword(pw);
+  await tx(async () => {
+    await run("UPDATE users SET role = 'staff', password = ? WHERE id = ? AND role = 'customer'", hash, target.id);
+    await grant(target.id, roles, by);
+  });
+  await endSessions(target.id);
+  await logAudit(c, 'team.promote', `user:${target.id}`, `${target.name}: ${roles.join(', ')}`);
+  return teamBack(c, 'teamAdded');
+});
+
+owner.post('/owner/team/:id{\\d+}/roles', async (c) => {
+  const id = Number(c.req.param('id')), f = await c.req.formData(), roles = rolesFrom(f);
+  if (id === me(c).id) return teamBack(c, 'teamSelf');
+  if (!(await confirmedHere(c, f))) return teamBack(c, 'teamBadConfirm');
+  if (!roles.length) return teamBack(c, 'teamPickRole');
+  const target = await one<{ id: number; name: string; roles: string | null }>(
+    "SELECT u.id, u.name, string_agg(r.role, ',' ORDER BY r.role) AS roles FROM users u LEFT JOIN staff_roles r ON r.user_id = u.id WHERE u.id = ? AND u.role = 'staff' GROUP BY u.id", id);
+  if (!target) throw new HTTPException(404);
+  const before = (target.roles ?? '').split(',').filter(Boolean);
+  if (before.includes('super') && !roles.includes('super') && !(await otherSupers(id))) return teamBack(c, 'teamLastSuper');
+  await tx(async () => {
+    await run('DELETE FROM staff_roles WHERE user_id = ?', id);
+    await grant(id, roles, me(c).id);
+  });
+  await endSessions(id); // new roles take effect at their next sign-in
+  await logAudit(c, 'team.roles', `user:${id}`, `${target.name}: ${before.join(', ') || '-'} -> ${roles.join(', ')}`);
+  return teamBack(c, 'teamSaved');
+});
+
+owner.post('/owner/team/:id{\\d+}/remove', async (c) => {
+  const id = Number(c.req.param('id')), f = await c.req.formData();
+  if (id === me(c).id) return teamBack(c, 'teamSelf');
+  if (!(await confirmedHere(c, f))) return teamBack(c, 'teamBadConfirm');
+  const target = await one<{ id: number; name: string }>("SELECT id, name FROM users WHERE id = ? AND role = 'staff'", id);
+  if (!target) throw new HTTPException(404);
+  if ((await one("SELECT 1 FROM staff_roles WHERE user_id = ? AND role = 'super'", id)) && !(await otherSupers(id))) return teamBack(c, 'teamLastSuper');
+  await tx(async () => {
+    await run('DELETE FROM staff_roles WHERE user_id = ?', id);
+    await run("UPDATE users SET role = 'customer' WHERE id = ? AND role = 'staff'", id);
+  });
+  await endSessions(id);
+  await logAudit(c, 'team.remove', `user:${id}`, target.name);
+  return teamBack(c, 'teamRemoved');
 });
 
 owner.get('/owner/compressor', (c) => {
