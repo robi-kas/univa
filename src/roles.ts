@@ -100,7 +100,7 @@ const RULES: Rule[] = [
   R('GET', '/owner/dispatch', ['delivery.view']),
   R('POST', `/owner/dispatch/${PID}/(assign|unassign)`, ['delivery.edit']),
   R('GET', '/owner/riders', ['delivery.view']),
-  R('POST', `/owner/riders(/add|/promote|/${ID}/(pause|activate|remove|share))`, ['delivery.edit']),
+  R('POST', `/owner/riders(/add|/promote|/vehicles|/vehicles/${ID}|/${ID}/(pause|activate|remove|share))`, ['delivery.edit']),
   R('GET', '/owner/team', ['team.manage']),
   R('POST', `/owner/team(/add|/promote|/${ID}/(roles|remove))`, ['team.manage']),
   R('GET', '/owner/audit', ['audit.view']),

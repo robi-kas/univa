@@ -26,6 +26,7 @@ import { HELP, HELP_KEYS } from '../views/help.ts';
 import { crumbs, crumbsLd, eyebrow, field, glass, heroImg, heroSmall, icon, localPhone, page, verifiedBadge, view, type V } from '../views/layout.ts';
 import { filterQuery, grid, listing, searchBar } from '../views/shop.ts';
 import { can } from '../roles.ts';
+import { activeVehicles, vehicleName } from '../riders.ts';
 
 export const pub = new Hono<Env>();
 
@@ -532,11 +533,11 @@ pub.post('/saved/:pid', async (c) => {
 });
 
 /** Ordering starts with an account, then the place for the news, then this form (delivery-only from Hawassa). */
-type OrderForm = { method: string; region: string; region_other: string; city: string; city_other: string; address: string; note: string; bank_id?: string; zone_id?: string; promo_code?: string; use_coins?: string };
+type OrderForm = { method: string; region: string; region_other: string; city: string; city_other: string; address: string; note: string; bank_id?: string; zone_id?: string; vehicle_id?: string; promo_code?: string; use_coins?: string };
 async function orderBox(c: C, total: number, bad: boolean, val: Partial<OrderForm>, e: Record<string, string>) {
   await ensureDefaultPaymentAccount();
   const v = view(c), { t, u } = v, who = c.get('account'), back = encodeURIComponent(u('/bag'));
-  const [banks, zones, rcfg, bal] = await Promise.all([activePaymentAccounts(), activeDeliveryZones(), rewardConfig(), who ? coinBalance(who.id) : Promise.resolve(0)]);
+  const [banks, zones, rcfg, bal, vehicles] = await Promise.all([activePaymentAccounts(), activeDeliveryZones(), rewardConfig(), who ? coinBalance(who.id) : Promise.resolve(0), activeVehicles()]);
   const maxCoinDisc = Math.min(bal, Math.floor((total * rcfg.coinMaxSharePct) / 100));
   const hasPay = banks.length > 0 || !!(await settings()).telebirr;
   if (!hasPay) return html`<p class="alert" role="alert">${t('notOpen')}</p>`;
@@ -593,6 +594,7 @@ async function orderBox(c: C, total: number, bad: boolean, val: Partial<OrderFor
     </div>
   </div>
   ${zones.length ? html`<div class="field"><label for="f-zone">${t('deliveryZone')}</label><select id="f-zone" name="zone_id"><option value="">${t('choose')}</option>${zones.map((z) => html`<option value="${z.id}" ${String(z.id) === val.zone_id ? 'selected' : ''}>${v.lang === 'am' ? z.name_am || z.name_en : z.name_en} (+${money(v.lang, z.fee)})</option>`)}</select><p class="hint">${t('deliveryHint')}</p></div>` : html`<p class="hint co-fee-hint">${t('deliveryHint')}</p>`}
+  ${vehicles.length > 1 ? html`<fieldset class="field co-vehicles"><legend>${t('vehPick')}</legend><div class="co-veh-row">${vehicles.map((x, n) => html`<label class="co-veh"><input type="radio" name="vehicle_id" value="${x.id}"${(val.vehicle_id ? String(x.id) === val.vehicle_id : n === 0) ? ' checked' : ''}><span><b>${vehicleName(x, v.lang)}</b><small>${x.fee ? `+${money(v.lang, x.fee)}` : t('vehNoExtra')}</small></span></label>`)}</div></fieldset>` : ''}
   ${field(v, { name: 'address', label: t('address'), value: val.address, error: e.address, hint: t('addressHint'), required: true, attrs: 'autocomplete="street-address" maxlength="200"' })}
   ${banks.length ? html`<fieldset class="plainset"><legend>${t('payMethodPick')}</legend>
     <div class="bank-grid">${banks.map((b) => {
@@ -688,11 +690,12 @@ pub.post('/order', async (c) => {
     note: oneLine(str(f, 'note', 300)),
     bank_id: str(f, 'bank_id', 12),
     zone_id: str(f, 'zone_id', 12),
+    vehicle_id: str(f, 'vehicle_id', 12),
     promo_code: str(f, 'promo_code', 24).trim().toUpperCase(),
     use_coins: str(f, 'use_coins', 4),
   };
   await ensureDefaultPaymentAccount();
-  const [banks, zones, rcfg] = await Promise.all([activePaymentAccounts(), activeDeliveryZones(), rewardConfig()]);
+  const [banks, zones, rcfg, vehicles] = await Promise.all([activePaymentAccounts(), activeDeliveryZones(), rewardConfig(), activeVehicles()]);
   if (!banks.length && !(await settings()).telebirr) return bagPage(c, val, { closed: 'notOpen' });
   const composed = composeDeliveryAddress(v.lang, val.region, val.region_other, val.city, val.city_other, val.address);
   if (!composed.ok) {
@@ -715,9 +718,11 @@ pub.post('/order', async (c) => {
   if (Object.keys(e).length || !composed.ok) return bagPage(c, val, e);
   const chosenBank = banks.find((b) => String(b.id) === val.bank_id) ?? banks[0];
   const chosenZone = zones.find((z) => String(z.id) === val.zone_id);
+  // The vehicle's extra fee comes from the shop's list, never from the form; an unknown choice falls back to the first one.
+  const chosenVehicle = vehicles.find((x) => String(x.id) === val.vehicle_id) ?? vehicles[0];
   // Orders that hold pieces are scarcer, so one person cannot empty the shop.
   limit(`hold:${clientIp(c)}`, 10, HOUR);
-  const r = await placeOrder({ pid: key, user_id: who.id, name: who.name, phone: who.phone, method: 'delivery', address: composed.formatted, note: clean(val.note), contact: who.contact, reach: who.reach, email: who.email, tg_chat: who.tg_chat, lang: v.lang, bank_id: chosenBank?.id ?? null, provider: chosenBank?.provider ?? 'telebirr', delivery_zone_id: chosenZone?.id ?? null, delivery_fee: chosenZone?.fee ?? 0, promo_code: promoCode, promo_discount: promoDiscount, coins_used: coinsUsed, coin_discount: coinsUsed }, c.get('bag'), itemsTotal);
+  const r = await placeOrder({ pid: key, user_id: who.id, name: who.name, phone: who.phone, method: 'delivery', address: composed.formatted, note: clean(val.note), contact: who.contact, reach: who.reach, email: who.email, tg_chat: who.tg_chat, lang: v.lang, bank_id: chosenBank?.id ?? null, provider: chosenBank?.provider ?? 'telebirr', delivery_zone_id: chosenZone?.id ?? null, delivery_fee: (chosenZone?.fee ?? 0) + (chosenVehicle?.fee ?? 0), vehicle_id: chosenVehicle?.id ?? null, vehicle_fee: chosenVehicle?.fee ?? 0, promo_code: promoCode, promo_discount: promoDiscount, coins_used: coinsUsed, coin_discount: coinsUsed }, c.get('bag'), itemsTotal);
   if (r !== 'ok') return bagPage(c, val, r === 'many' ? { many: 'x' } : r === 'demo' ? { demo: 'x' } : { bag: 'x' });
   const created = await orderBy(key);
   if (created && promoId) await consumePromo(promoId, who.id, created.id, promoDiscount).catch(() => {});

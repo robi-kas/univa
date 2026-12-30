@@ -358,6 +358,33 @@ test('riders: the delivery team adds and dispatches, riders see only their own d
   assert.equal((await row("SELECT role FROM users WHERE phone = '+251911600311'")).role, 'customer');
   assert.equal((await get('/rider', { cookie: rider1 })).status, 303);
 });
+test('delivery vehicles: the delivery team sets them, customers pick one at checkout, dispatch matches the rider', async () => {
+  const dm = await staff('0911600401', ['delivery']), sup = await staff('0911600402', ['support']);
+  const veh = async (key: string) => (await row('SELECT * FROM delivery_vehicles WHERE key = ?', key));
+  const car = await veh('car'), bike = await veh('bike'), motor = await veh('motor');
+  const edit = (id: number, body: Record<string, string>, cookie = dm) => post(`/owner/riders/vehicles/${id}`, { cookie, body: { name_en: 'Car', name_am: 'መኪና', fee: '100', pos: '3', active: '1', ...body } });
+  assert.equal((await edit(car.id as number, {}, sup)).status, 404, 'support cannot change vehicles');
+  assert.equal((await edit(car.id as number, {})).status, 303);
+  assert.equal((await veh('car')).fee, 100);
+  assert.equal((await edit(car.id as number, { fee: '-5' })).loc, '/owner/riders?ok=vehBad#vehicles');
+  // One vehicle always stays on.
+  await edit(bike.id as number, { name_en: 'Bike', active: '0' }); await edit(motor.id as number, { name_en: 'Motor', active: '0' });
+  assert.equal((await edit(car.id as number, { active: '0' })).loc, '/owner/riders?ok=vehLast#vehicles');
+  await edit(bike.id as number, { name_en: 'Bike', fee: '0', active: '1' }); await edit(motor.id as number, { name_en: 'Motor', fee: '0', active: '1' });
+  // Checkout: the fee comes from the list; a made-up vehicle falls back to the first one.
+  const i = await add2();
+  assert.match((await get('/bag', { cookie: `${await buyer()}; bag=${i.pid}.0.1` })).text, /Delivery by/);
+  const a = await paying(i.pid, 1, { vehicle_id: String(car.id) }), oa = await by(a);
+  assert.deepEqual([oa.vehicle_id, oa.vehicle_fee, oa.delivery_fee, oa.total], [car.id, 100, 100, 1000]);
+  const b = await paying(i.pid, 1, { vehicle_id: '999999' }), ob = await by(b);
+  assert.deepEqual([ob.vehicle_id, ob.vehicle_fee], [bike.id, 0]);
+  // Dispatch suggests a rider with the vehicle the customer chose.
+  const mk = async (name: string, phone: string, vid: number) => post('/owner/riders/add', { cookie: dm, body: { name, phone, password: 'rider-pass-0099', vehicle: String(vid), confirm: PW } });
+  await mk('Bike Rider', '0911600411', bike.id as number); await mk('Car Rider', '0911600412', car.id as number);
+  await move(a, 'new', 'confirmed');
+  const board = (await get('/owner/dispatch', { cookie: dm })).text, card = board.slice(board.indexOf(`Order ${oa.id} `));
+  assert.match(card.slice(0, card.indexOf('</li>')), /selected>Car Rider[^<]*suggested/);
+});
 let itemsStaff = '';
 /** Adds a product with its own product manager, so busy tests do not use up the main account's 120 admin actions a minute. */
 const add2 = async () => add({ s0: '9' }, itemsStaff ||= await staff('0911777003', ['product']));

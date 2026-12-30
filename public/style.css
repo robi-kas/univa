@@ -6724,3 +6724,16 @@ img[data-sk].is-loaded { opacity: 1; }
 .cb-refunded b { color: var(--cb-down); }
 .cb-neg { color: var(--cb-down); }
 .cb-seller-line .st { margin-top: 6px; }
+
+/* ---- checkout: delivery vehicle choice (storefront colours) ---- */
+.co-vehicles { margin: 0; padding: 0; border: 0; }
+.co-vehicles legend { margin-bottom: 8px; font-weight: 600; }
+.co-veh-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.co-veh { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-radius: 14px; border: 1px solid var(--hairline-strong); background: var(--surface); cursor: pointer; transition: border-color .15s, box-shadow .15s; }
+.co-veh:has(input:checked) { border-color: var(--ink-strong); box-shadow: 0 0 0 1px var(--ink-strong); }
+.co-veh input { accent-color: var(--ink-strong); width: 16px; height: 16px; flex: none; }
+.co-veh span { display: grid; gap: 2px; }
+.co-veh small { color: var(--ink-muted); font-size: 12px; }
+.is-owner-app .cb-veh-list { margin: 12px 0; }
+.is-owner-app .cb-veh { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 0; border-bottom: 1px solid var(--cb-line); }
+.is-owner-app .cb-veh .cb-team-edit { flex-basis: 100%; margin-top: 4px; }

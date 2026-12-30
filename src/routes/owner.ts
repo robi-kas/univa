@@ -26,7 +26,7 @@ import { HELP } from '../views/help.ts';
 import { STAFF_ROLES, can, canOpen, guard, isStaffRole, type Perm, type StaffRole } from '../roles.ts';
 import { MERCHANT_STATUSES, merchantById, merchantNames, setMerchantStatus, type Merchant, type MerchantStatus } from '../merchants.ts';
 import { balances, recordPayout, reverseSales } from '../money.ts';
-import { DEFAULT_SHARE_BP, VEHICLES, assignRider, riderBoard, riderById, suggestRider, tellRider, unassignRider } from '../riders.ts';
+import { DEFAULT_SHARE_BP, activeVehicles, allVehicles, assignRider, riderBoard, riderById, suggestRider, tellRider, unassignRider, vehicleName } from '../riders.ts';
 
 /** Everything the shop does. Staff accounts are made on the command line only: signing up on the site never gives access here. */
 export const owner = new Hono<Env>();
@@ -2478,7 +2478,7 @@ owner.post('/owner/payouts/:id{\\d+}', async (c) => {
 
 /* ---------- Delivery: dispatch board and riders ---------- */
 owner.get('/owner/dispatch', async (c) => {
-  const v = view(c), { t, u } = v, board = await riderBoard(), best = suggestRider(board), edit = can(c, 'delivery.edit');
+  const v = view(c), { t, u } = v, board = await riderBoard(), edit = can(c, 'delivery.edit'), vmap = new Map((await allVehicles()).map((x) => [x.id, x]));
   const orders = await all<Order>("SELECT * FROM orders WHERE status = 'confirmed' ORDER BY (rider_id IS NULL) DESC, deliver_on = '', deliver_on, created_at LIMIT 300");
   const lines = await linesOfAll(orders.map((o) => o.id)), names = new Map(board.map((r) => [r.id, r.name]));
   const waiting = orders.filter((o) => !o.rider_id).length;
@@ -2489,16 +2489,16 @@ owner.get('/owner/dispatch', async (c) => {
       <article class="cb-tile cb-mint cb-in"><h2 class="cb-tile-h">${t('dispOut')}</h2><p class="cb-fig">${orders.length - waiting}</p></article>
       <article class="cb-tile cb-lemon cb-in"><h2 class="cb-tile-h">${t('dispRidersOn')}</h2><p class="cb-fig">${board.filter((r) => r.status === 'active').length}</p></article>
     </section>
-    ${orders.length ? html`<ul class="u-list">${orders.map((o) => { const n = (lines.get(o.id) ?? []).reduce((s2, l) => s2 + l.qty, 0); return html`<li class="u-card">
+    ${orders.length ? html`<ul class="u-list">${orders.map((o) => { const n = (lines.get(o.id) ?? []).reduce((s2, l) => s2 + l.qty, 0), best = suggestRider(board, o.vehicle_id); return html`<li class="u-card">
       <div class="u-card-top"><div>
         <b class="u-name-line">${t('orderNo', { n: o.id })} · ${o.name}</b>
-        <span class="st ${o.picked_at ? 'confirmed' : 'new'}">${t(!o.rider_id ? 'dispNoRider' : o.picked_at ? 'rdOnTheWay' : 'rdToPick')}</span>
+        <span class="st ${o.picked_at ? 'confirmed' : 'new'}">${t(!o.rider_id ? 'dispNoRider' : o.picked_at ? 'rdOnTheWay' : 'rdToPick')}</span>${o.vehicle_id ? html` <span class="cb-seller-tag">${vehicleName(vmap.get(o.vehicle_id), v.lang)}</span>` : ''}
         <p class="soft">${o.address}</p>
         <p class="soft">${o.deliver_on ? `${t('toDay')}: ${o.deliver_on}${o.deliver_time ? `, ${o.deliver_time}` : ''} · ` : ''}${t('rdTgItems', { n })} · ${t('deliveryFeeLbl')} ${money(v.lang, o.delivery_fee)}</p>
       </div><div class="u-stats">${o.rider_id ? html`<span><b>${names.get(o.rider_id) ?? '—'}</b> ${t('dispRider')}</span>` : ''}</div></div>
       ${edit && !o.picked_at ? html`<div class="u-acts"><div class="u-acts-end">
         <form method="post" action="${u(`/owner/dispatch/${o.pid}/assign`)}" class="cb-merch-act">
-          <select name="rider" aria-label="${t('dispRider')}" required>${board.filter((r) => r.status === 'active').map((r) => html`<option value="${r.id}"${(o.rider_id ?? best?.id) === r.id ? ' selected' : ''}>${r.name} · ${t('dispLoad', { n: r.load })}${r.id === best?.id ? ` · ${t('dispSuggested')}` : ''}${r.tg_chat ? '' : ` · ${t('dispNoTg')}`}</option>`)}</select>
+          <select name="rider" aria-label="${t('dispRider')}" required>${board.filter((r) => r.status === 'active').map((r) => html`<option value="${r.id}"${(o.rider_id ?? best?.id) === r.id ? ' selected' : ''}>${r.name} · ${vehicleName(vmap.get(r.vehicle_id), v.lang)} · ${t('dispLoad', { n: r.load })}${r.id === best?.id ? ` · ${t('dispSuggested')}` : ''}${r.tg_chat ? '' : ` · ${t('dispNoTg')}`}</option>`)}</select>
           <button class="btn main">${t(o.rider_id ? 'dispReassign' : 'dispAssign')}</button>
         </form>
         ${o.rider_id ? html`<form method="post" action="${u(`/owner/dispatch/${o.pid}/unassign`)}"><button class="btn">${t('dispUnassign')}</button></form>` : ''}
@@ -2523,8 +2523,8 @@ owner.post('/owner/dispatch/:pid/:act{assign|unassign}', async (c) => {
 });
 
 owner.get('/owner/riders', async (c) => {
-  const v = view(c), { t, u } = v, board = await riderBoard(), edit = can(c, 'delivery.edit');
-  const vehicleOpts = VEHICLES.map((x) => [x, t(`veh_${x}` as Key)] as [string, string]);
+  const v = view(c), { t, u } = v, board = await riderBoard(), edit = can(c, 'delivery.edit'), vehicles = await allVehicles(), vmap = new Map(vehicles.map((x) => [x.id, x]));
+  const vehicleOpts = vehicles.filter((x) => x.active).map((x) => [String(x.id), vehicleName(x, v.lang)] as [string, string]);
   const body = html`<div class="wrap">${tabs(c, '/owner/riders')}
     <div class="dash-page-head"><div><h1>${t('ridersTab')}</h1><p class="soft">${t('ridersSub', { n: (DEFAULT_SHARE_BP / 100).toString() })}</p></div></div>
     ${edit ? html`<div class="cb-team-grid">
@@ -2549,7 +2549,7 @@ owner.get('/owner/riders', async (c) => {
     ${board.length ? html`<ul class="u-list">${board.map((r) => html`<li class="u-card${r.status === 'paused' ? ' is-suspended' : ''}">
       <div class="u-card-top"><div class="u-id-row"><span class="u-av is-init">${initialsOf(r.name)}</span><div>
         <b class="u-name-line">${r.name}</b> <span class="st ${r.status === 'active' ? 'confirmed' : 'cancelled'}">${t(r.status === 'active' ? 'riderActive' : 'riderPaused')}</span>
-        <p class="soft">${localPhone(r.phone)} · ${t(`veh_${r.vehicle}` as Key)} · ${r.tg_chat ? t('riderTgOn') : t('dispNoTg')}</p>
+        <p class="soft">${localPhone(r.phone)} · ${vehicleName(vmap.get(r.vehicle_id), v.lang)} · ${r.tg_chat ? t('riderTgOn') : t('dispNoTg')}</p>
       </div></div><div class="u-stats"><span><b>${r.load}</b> ${t('riderOpen')}</span><span><b>${r.done_today}</b> ${t('riderToday')}</span><span><b>${(r.share_bp / 100).toString()}%</b> ${t('riderShare')}</span></div></div>
       ${edit ? html`<div class="u-acts"><div class="u-acts-end">
         <form method="post" action="${u(`/owner/riders/${r.id}/share`)}" class="cb-merch-act"><input name="percent" inputmode="decimal" maxlength="5" required value="${(r.share_bp / 100).toString()}" aria-label="${t('riderShare')} %"><button class="btn">${t('merchSetCommission')}</button></form>
@@ -2557,20 +2557,44 @@ owner.get('/owner/riders', async (c) => {
         <form method="post" action="${u(`/owner/riders/${r.id}/remove`)}" data-confirm="${t('teamRemoveAsk', { n: r.name })}"><button class="btn danger">${t('riderRemove')}</button></form>
       </div></div>` : ''}
     </li>`)}</ul>` : html`<p class="empty">${t('ridersNone')}</p>`}
+    <section class="cms-card" id="vehicles"><div class="section-heading"><h2>${t('vehTitle')}</h2></div><p class="soft">${t('vehSub')}</p>
+      <ul class="u-list cb-veh-list">${vehicles.map((x) => html`<li class="cb-veh">
+        <b>${vehicleName(x, v.lang)}</b><span class="st ${x.active ? 'confirmed' : 'cancelled'}">${t(x.active ? 'riderActive' : 'riderPaused')}</span><span class="soft">+${money(v.lang, x.fee)}</span>
+        ${edit ? html`<details class="cb-team-edit"><summary class="btn">${icon('sliders')}<span>${t('edit')}</span></summary>
+          <form method="post" action="${u(`/owner/riders/vehicles/${x.id}`)}" class="stack"><div class="cms-cols-2">
+            ${field(v, { id: `vh-${x.id}-en`, name: 'name_en', label: t('vehNameEn'), value: x.name_en, required: true, attrs: 'maxlength="30"' })}
+            ${field(v, { id: `vh-${x.id}-am`, name: 'name_am', label: t('vehNameAm'), value: x.name_am, attrs: 'maxlength="30"' })}
+            ${field(v, { id: `vh-${x.id}-fee`, name: 'fee', label: t('vehFee'), value: String(x.fee), required: true, attrs: 'inputmode="numeric" maxlength="6"' })}
+            ${field(v, { id: `vh-${x.id}-pos`, name: 'pos', label: t('vehPos'), value: String(x.pos), attrs: 'inputmode="numeric" maxlength="3"' })}
+            ${field(v, { id: `vh-${x.id}-on`, name: 'active', label: t('vehShown'), value: x.active ? '1' : '0', options: [['1', t('riderActive')], ['0', t('riderPaused')]] })}
+          </div><button class="btn main">${t('saveChanges')}</button></form>
+        </details>` : ''}
+      </li>`)}</ul>
+      ${edit ? html`<details class="cb-team-edit"><summary class="btn">${icon('plus')}<span>${t('vehAdd')}</span></summary>
+        <form method="post" action="${u('/owner/riders/vehicles')}" class="stack"><div class="cms-cols-2">
+          ${field(v, { id: 'vh-new-en', name: 'name_en', label: t('vehNameEn'), required: true, attrs: 'maxlength="30"' })}
+          ${field(v, { id: 'vh-new-am', name: 'name_am', label: t('vehNameAm'), attrs: 'maxlength="30"' })}
+          ${field(v, { id: 'vh-new-fee', name: 'fee', label: t('vehFee'), value: '0', required: true, attrs: 'inputmode="numeric" maxlength="6"' })}
+        </div><button class="btn main">${t('vehAdd')}</button></form>
+      </details>` : ''}
+    </section>
   </div>`;
   return page(c, { title: t('ridersTab'), path: '/owner/riders', body });
 });
 const ridersBack = (c: C, ok: string) => c.redirect(view(c).u(`/owner/riders?ok=${ok}`), 303);
-const vehicleFrom = (f: FormData) => VEHICLES.find((x) => x === str(f, 'vehicle', 12)) ?? 'motorbike';
+/** The chosen active vehicle, or the first active one. */
+const vehicleFrom = async (f: FormData) => { const list = await activeVehicles(); return list.find((x) => String(x.id) === str(f, 'vehicle', 12)) ?? list[0]; };
 owner.post('/owner/riders/add', async (c) => {
   const f = await c.req.formData(), by = me(c).id, name = oneLine(str(f, 'name', 80)), phone = phoneNumber(str(f, 'phone', 30).trim()), pw = str(f, 'password', 201);
   if (!(await confirmedHere(c, f))) return ridersBack(c, 'teamBadConfirm');
   if (name.length < 2 || name.length > 50 || !phone) return ridersBack(c, 'teamBadForm');
   if (weakPassword(pw, [name, phone.slice(4)])) return ridersBack(c, 'teamWeakPw'); // riders handle customers' details and money: 10 characters
+  const veh = await vehicleFrom(f);
+  if (!veh) return ridersBack(c, 'vehNone');
   const hash = await hashPassword(pw);
   const made = await tx(async () => {
     const u = await one<{ id: number }>("INSERT INTO users (role, name, phone, password, ref_code, created_at) VALUES ('rider', ?, ?, ?, ?, ?) ON CONFLICT (phone) DO NOTHING RETURNING id", name, phone, hash, randomId(6).toUpperCase(), Date.now());
-    if (u) await run('INSERT INTO riders (user_id, vehicle, share_bp, created_by, created_at) VALUES (?,?,?,?,?)', u.id, vehicleFrom(f), DEFAULT_SHARE_BP, by, Date.now());
+    if (u) await run('INSERT INTO riders (user_id, vehicle_id, share_bp, created_by, created_at) VALUES (?,?,?,?,?)', u.id, veh.id, DEFAULT_SHARE_BP, by, Date.now());
     return u;
   });
   if (!made) return ridersBack(c, 'teamExists');
@@ -2585,14 +2609,38 @@ owner.post('/owner/riders/promote', async (c) => {
   // Only plain customers: not staff, not merchants (their shop is tied to the account).
   if (!target || target.role !== 'customer' || (await one('SELECT 1 FROM merchants WHERE user_id = ?', target.id))) return ridersBack(c, 'teamNotCustomer');
   if (weakPassword(pw, [target.name, phone.slice(4)])) return ridersBack(c, 'teamWeakPw');
+  const veh = await vehicleFrom(f);
+  if (!veh) return ridersBack(c, 'vehNone');
   const hash = await hashPassword(pw);
   await tx(async () => {
     await run("UPDATE users SET role = 'rider', password = ? WHERE id = ? AND role = 'customer'", hash, target.id);
-    await run('INSERT INTO riders (user_id, vehicle, share_bp, created_by, created_at) VALUES (?,?,?,?,?) ON CONFLICT (user_id) DO UPDATE SET status = \'active\'', target.id, vehicleFrom(f), DEFAULT_SHARE_BP, by, Date.now());
+    await run('INSERT INTO riders (user_id, vehicle_id, share_bp, created_by, created_at) VALUES (?,?,?,?,?) ON CONFLICT (user_id) DO UPDATE SET status = \'active\', vehicle_id = excluded.vehicle_id', target.id, veh.id, DEFAULT_SHARE_BP, by, Date.now());
   });
   await endSessions(target.id);
   await logAudit(c, 'rider.promote', `user:${target.id}`, target.name);
   return ridersBack(c, 'riderAdded');
+});
+/** Vehicles: a name in both languages, an extra fee, shown or not, and their order at checkout. They are switched off, never deleted. */
+function readVehicle(f: FormData) {
+  const name_en = oneLine(str(f, 'name_en', 30)), name_am = oneLine(str(f, 'name_am', 30)), fee = Math.round(Number(str(f, 'fee', 7))), pos = Math.round(Number(str(f, 'pos', 4) || '0'));
+  return name_en.length >= 2 && Number.isFinite(fee) && fee >= 0 && fee <= 100_000 && Number.isFinite(pos) ? { name_en, name_am, fee, pos: Math.max(0, Math.min(999, pos)), active: str(f, 'active', 2) === '0' ? 0 : 1 } : null;
+}
+owner.post('/owner/riders/vehicles', async (c) => {
+  const x = readVehicle(await c.req.formData());
+  if (!x) return c.redirect(view(c).u('/owner/riders?ok=vehBad#vehicles'), 303);
+  const key = `${x.name_en.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 20) || 'vehicle'}-${randomId(4).toLowerCase()}`;
+  await run('INSERT INTO delivery_vehicles (key, name_en, name_am, fee, pos, created_at) VALUES (?,?,?,?,(SELECT COALESCE(MAX(pos), 0) + 1 FROM delivery_vehicles),?)', key, x.name_en, x.name_am, x.fee, Date.now());
+  await logAudit(c, 'vehicle.add', key, `${x.name_en} +${x.fee}`);
+  return c.redirect(view(c).u('/owner/riders?ok=changed#vehicles'), 303);
+});
+owner.post('/owner/riders/vehicles/:id{\\d+}', async (c) => {
+  const id = Number(c.req.param('id')), x = readVehicle(await c.req.formData());
+  if (!x) return c.redirect(view(c).u('/owner/riders?ok=vehBad#vehicles'), 303);
+  // At least one vehicle stays on, so checkout always has a choice.
+  if (!x.active && !(await one('SELECT 1 FROM delivery_vehicles WHERE active = 1 AND id <> ?', id))) return c.redirect(view(c).u('/owner/riders?ok=vehLast#vehicles'), 303);
+  if (!(await run('UPDATE delivery_vehicles SET name_en = ?, name_am = ?, fee = ?, pos = ?, active = ? WHERE id = ?', x.name_en, x.name_am, x.fee, x.pos, x.active, id)).changes) throw new HTTPException(404);
+  await logAudit(c, 'vehicle.edit', `vehicle:${id}`, `${x.name_en} +${x.fee}${x.active ? '' : ' (off)'}`);
+  return c.redirect(view(c).u('/owner/riders?ok=changed#vehicles'), 303);
 });
 owner.post('/owner/riders/:id{\\d+}/:act{pause|activate|remove|share}', async (c) => {
   const r = await riderById(Number(c.req.param('id'))), act = c.req.param('act'), f = await c.req.formData();

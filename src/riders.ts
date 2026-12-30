@@ -4,9 +4,12 @@ import { all, one, run, tx } from './db.ts';
 import { t, type Lang } from './i18n.ts';
 import { escTg, readLink, sendTgHtml } from './notify.ts';
 
-export const VEHICLES = ['motorbike', 'bicycle', 'car', 'foot'] as const;
-export type Vehicle = (typeof VEHICLES)[number];
-export type Rider = { id: number; user_id: number; vehicle: Vehicle; status: 'active' | 'paused' | 'removed'; share_bp: number; note: string; created_by: number | null; created_at: number };
+/** Vehicles are managed by the delivery team; customers choose one at checkout and pay its extra fee. */
+export type Vehicle = { id: number; key: string; name_en: string; name_am: string; fee: number; active: number; pos: number };
+export const allVehicles = () => all<Vehicle>('SELECT * FROM delivery_vehicles ORDER BY pos, id');
+export const activeVehicles = () => all<Vehicle>('SELECT * FROM delivery_vehicles WHERE active = 1 ORDER BY pos, id');
+export const vehicleName = (v: Pick<Vehicle, 'name_en' | 'name_am'> | undefined, lang: Lang) => (v ? (lang === 'am' && v.name_am ? v.name_am : v.name_en) : '—');
+export type Rider = { id: number; user_id: number; vehicle_id: number; status: 'active' | 'paused' | 'removed'; share_bp: number; note: string; created_by: number | null; created_at: number };
 export type RiderRow = Rider & { name: string; phone: string; tg_chat: number | null; load: number; done_today: number; last_delivered: number };
 /** The default share of the delivery fee a rider earns (8000 = 80%). */
 export const DEFAULT_SHARE_BP = 8000;
@@ -25,7 +28,11 @@ export const riderBoard = () => all<RiderRow>(
  * Who should take the next order: an active rider with the fewest open deliveries; on a tie, the one waiting longest since
  * their last delivery, so work is spread fairly. Distance to the pickup joins this score once riders share their location.
  */
-export const suggestRider = (rows: RiderRow[]) => rows.filter((r) => r.status === 'active').sort((a, b) => a.load - b.load || a.last_delivered - b.last_delivered)[0];
+export const suggestRider = (rows: RiderRow[], vehicleId?: number | null) => {
+  const active = rows.filter((r) => r.status === 'active'), fit = vehicleId ? active.filter((r) => r.vehicle_id === vehicleId) : active;
+  // The vehicle the customer chose comes first; if nobody has it, anyone active.
+  return (fit.length ? fit : active).sort((a, b) => a.load - b.load || a.last_delivered - b.last_delivered)[0];
+};
 
 /** Give a paid, not yet picked-up order to an active rider. Their share is copied onto the order now. */
 export async function assignRider(orderId: number, riderId: number): Promise<'ok' | 'stale' | 'rider'> {
