@@ -1,0 +1,1026 @@
+[
+ {
+  "name": "Piassa",
+  "am": "ፒያሳ",
+  "kind": "Circles & Squares",
+  "lat": 7.04931,
+  "lng": 38.47629,
+  "major": true
+ },
+ {
+  "name": "Sidama Sumuda Circle",
+  "am": "ሲዳማ ሱሙዳ አደባባይ",
+  "kind": "Circles & Squares",
+  "lat": 7.04789,
+  "lng": 38.47896,
+  "major": false
+ },
+ {
+  "name": "Mobil Circle",
+  "am": "ሞቢል አደባባይ",
+  "kind": "Circles & Squares",
+  "lat": 7.06464,
+  "lng": 38.48166,
+  "major": true
+ },
+ {
+  "name": "Atote / Beshu Square",
+  "am": "አቶቴ / በሹ",
+  "kind": "Circles & Squares",
+  "lat": 7.03707,
+  "lng": 38.48699,
+  "major": true
+ },
+ {
+  "name": "Shell Junction",
+  "am": "ሼል መገናኛ",
+  "kind": "Circles & Squares",
+  "lat": 7.04806,
+  "lng": 38.49546,
+  "major": true
+ },
+ {
+  "name": "Ethio Tele Bajaj Hub",
+  "am": "ኢትዮ ቴሌ ባጃጅ",
+  "kind": "Circles & Squares",
+  "lat": 7.04792,
+  "lng": 38.48854,
+  "major": false
+ },
+ {
+  "name": "Hawassa Open Market",
+  "am": "ሀዋሳ ክፍት ገበያ",
+  "kind": "Shops & Markets",
+  "lat": 7.05819,
+  "lng": 38.47464,
+  "major": true
+ },
+ {
+  "name": "Hawassa Supermarket",
+  "am": "ሀዋሳ ሱፐርማርኬት",
+  "kind": "Shops & Markets",
+  "lat": 7.04667,
+  "lng": 38.47889,
+  "major": false
+ },
+ {
+  "name": "Yokamo Supermarket",
+  "am": "ዮካሞ ሱቅ",
+  "kind": "Shops & Markets",
+  "lat": 7.03901,
+  "lng": 38.47966,
+  "major": false
+ },
+ {
+  "name": "Soresa Grocery",
+  "am": "ሶሬሳ ግሮሰሪ",
+  "kind": "Shops & Markets",
+  "lat": 7.03593,
+  "lng": 38.47928,
+  "major": false
+ },
+ {
+  "name": "Fish Market",
+  "am": "ዓሣ ገበያ",
+  "kind": "Shops & Markets",
+  "lat": 7.046,
+  "lng": 38.46183,
+  "major": false
+ },
+ {
+  "name": "Baketo Café",
+  "am": "ባከቶ ካፌ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.06349,
+  "lng": 38.48082,
+  "major": false
+ },
+ {
+  "name": "Yerma Café",
+  "am": "የርማ ካፌ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.04968,
+  "lng": 38.47521,
+  "major": false
+ },
+ {
+  "name": "Dashen Bank",
+  "am": "ዳሸን ባንክ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.05112,
+  "lng": 38.47314,
+  "major": false
+ },
+ {
+  "name": "Dr. Mulat Clinic",
+  "am": "ዶ/ር ሙላት ክሊኒክ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.03895,
+  "lng": 38.47987,
+  "major": false
+ },
+ {
+  "name": "Lake Hawassa",
+  "am": "ሀዋሳ ሐይቅ",
+  "kind": "Nature & Lake",
+  "lat": 7.05,
+  "lng": 38.4333,
+  "major": true
+ },
+ {
+  "name": "Amora Gedel Park",
+  "am": "አሞራ ገደል ፓርክ",
+  "kind": "Nature & Lake",
+  "lat": 7.04585,
+  "lng": 38.4589,
+  "major": true
+ },
+ {
+  "name": "St. Gabriel Park",
+  "am": "ቅዱስ ገብርኤል ፓርክ",
+  "kind": "Nature & Lake",
+  "lat": 7.04725,
+  "lng": 38.48124,
+  "major": false
+ },
+ {
+  "name": "Tabor Mountain",
+  "am": "ታቦር ተራራ",
+  "kind": "Nature & Lake",
+  "lat": 7.0375,
+  "lng": 38.46801,
+  "major": true
+ },
+ {
+  "name": "Tabor Mountain Park",
+  "am": "ታቦር ተራራ ፓርክ",
+  "kind": "Nature & Lake",
+  "lat": 7.03655,
+  "lng": 38.46882,
+  "major": false
+ },
+ {
+  "name": "Logita Viewpoint",
+  "am": "ሎጊታ",
+  "kind": "Nature & Lake",
+  "lat": 7.04301,
+  "lng": 38.47771,
+  "major": false
+ },
+ {
+  "name": "Haile Resort",
+  "am": "ኃይሌ ሪዞርት",
+  "kind": "Hotels & Resorts",
+  "lat": 7.07972,
+  "lng": 38.47917,
+  "major": true
+ },
+ {
+  "name": "Golden Gate Hotel",
+  "am": "ጎልደን ጌት ሆቴል",
+  "kind": "Hotels & Resorts",
+  "lat": 7.07709,
+  "lng": 38.48869,
+  "major": false
+ },
+ {
+  "name": "Lewi Resort",
+  "am": "ሌዊ ሪዞርት",
+  "kind": "Hotels & Resorts",
+  "lat": 7.04804,
+  "lng": 38.45898,
+  "major": false
+ },
+ {
+  "name": "South Star Hotel",
+  "am": "ሳውዝ ስታር ሆቴል",
+  "kind": "Hotels & Resorts",
+  "lat": 7.05189,
+  "lng": 38.4835,
+  "major": false
+ },
+ {
+  "name": "Hill Side Hotel",
+  "am": "ሒል ሳይድ ሆቴል",
+  "kind": "Hotels & Resorts",
+  "lat": 7.03103,
+  "lng": 38.47253,
+  "major": false
+ },
+ {
+  "name": "Hawassa University",
+  "am": "ሀዋሳ ዩኒቨርስቲ",
+  "kind": "Campus & Industry",
+  "lat": 7.06233,
+  "lng": 38.50135,
+  "major": true
+ },
+ {
+  "name": "Industrial Park",
+  "am": "ኢንዱስትሪ ፓርክ",
+  "kind": "Campus & Industry",
+  "lat": 7.06736,
+  "lng": 38.49789,
+  "major": true
+ },
+ {
+  "name": "Arab Sefer Center",
+  "am": "አረብ ሰፈር",
+  "kind": "Transit & Civic",
+  "lat": 7.06205,
+  "lng": 38.47635,
+  "major": false
+ },
+ {
+  "name": "To Atote Bus Stop",
+  "am": "ወዳ አቶቴ ፌርማታ",
+  "kind": "Transit & Civic",
+  "lat": 7.04719,
+  "lng": 38.4787,
+  "major": false
+ },
+ {
+  "name": "Hawassa Stadium",
+  "am": "ሀዋሳ ስታዲየም",
+  "kind": "Transit & Civic",
+  "lat": 7.04047,
+  "lng": 38.49456,
+  "major": true
+ },
+ {
+  "name": "Hawassa Airport (AWA)",
+  "am": "ሀዋሳ አውሮፕላን ማረፊያ",
+  "kind": "Transit & Civic",
+  "lat": 7.09823,
+  "lng": 38.4012,
+  "major": true
+ },
+ {
+  "name": "Ethio Telecom Office (Meneharia)",
+  "am": "ኢትዮ ቴሌኮም ቢሮ",
+  "kind": "Transit & Civic",
+  "lat": 7.04764,
+  "lng": 38.48854,
+  "major": false
+ },
+ {
+  "name": "Old Bus Station (Aroge Menahariya)",
+  "am": "አሮጌው መነሃሪያ",
+  "kind": "Transit & Civic",
+  "lat": 7.04764,
+  "lng": 38.48673,
+  "major": true
+ },
+ {
+  "name": "Addis Bus Office (Selam / Sky / Ethio)",
+  "am": "አዲስ አበባ ባስ ማቆሚያ",
+  "kind": "Transit & Civic",
+  "lat": 7.04965,
+  "lng": 38.48632,
+  "major": false
+ },
+ {
+  "name": "Old Municipality",
+  "am": "አሮጌው ማዘጋጃ ቤት",
+  "kind": "Transit & Civic",
+  "lat": 7.05249,
+  "lng": 38.46957,
+  "major": false
+ },
+ {
+  "name": "Safeway Supermarket (Meneharia)",
+  "am": "ሴፍ ዌይ ሱፐር ማርኬት",
+  "kind": "Shops & Markets",
+  "lat": 7.0494,
+  "lng": 38.487,
+  "major": false
+ },
+ {
+  "name": "Rome 1960 Café",
+  "am": "ሮም 1960 ካፌ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.04952,
+  "lng": 38.48715,
+  "major": false
+ },
+ {
+  "name": "Oasis International Hotel",
+  "am": "ኦሲስ ኢንተርናሽናል ሆቴል",
+  "kind": "Hotels & Resorts",
+  "lat": 7.04839,
+  "lng": 38.46311,
+  "major": false
+ },
+ {
+  "name": "Wabe Shebelle Hotel #2",
+  "am": "ዋቢ ሸበሌ ሆቴል",
+  "kind": "Hotels & Resorts",
+  "lat": 7.04835,
+  "lng": 38.46072,
+  "major": false
+ },
+ {
+  "name": "Pinna Hotel",
+  "am": "ፒና ሆቴል",
+  "kind": "Hotels & Resorts",
+  "lat": 7.04944,
+  "lng": 38.47694,
+  "major": false
+ },
+ {
+  "name": "Jerusalem Hotel",
+  "am": "ኢየሩሳሌም ሆቴል",
+  "kind": "Hotels & Resorts",
+  "lat": 7.06181,
+  "lng": 38.47983,
+  "major": false
+ },
+ {
+  "name": "College of Teacher Education",
+  "am": "ሀዋሳ መምህራን ኮሌጅ",
+  "kind": "Campus & Industry",
+  "lat": 7.0355,
+  "lng": 38.47547,
+  "major": false
+ },
+ {
+  "name": "Hawassa University Condominiums",
+  "am": "ዩኒቨርስቲ ኮንዶሚኒየም",
+  "kind": "Campus & Industry",
+  "lat": 7.06955,
+  "lng": 38.48735,
+  "major": false
+ },
+ {
+  "name": "Sefere Selam",
+  "am": "ሰፈረ ሰላም",
+  "kind": "Nature & Lake",
+  "lat": 7.02974,
+  "lng": 38.48079,
+  "major": true
+ },
+ {
+  "name": "Hawassa Skatepark",
+  "am": "ሀዋሳ ስኬትፓርክ",
+  "kind": "Nature & Lake",
+  "lat": 7.02786,
+  "lng": 38.48149,
+  "major": false
+ },
+ {
+  "name": "Alamura",
+  "am": "አላሙራ",
+  "kind": "Nature & Lake",
+  "lat": 7.02168,
+  "lng": 38.49475,
+  "major": true
+ },
+ {
+  "name": "Alamura Mountain Peak",
+  "am": "አላሙራ ተራራ",
+  "kind": "Nature & Lake",
+  "lat": 7.00972,
+  "lng": 38.48972,
+  "major": false
+ },
+ {
+  "name": "Hawassa 01 Mosque",
+  "am": "ሀዋሳ 01 መስጊድ",
+  "kind": "Worship & Culture",
+  "lat": 7.07237,
+  "lng": 38.48722,
+  "major": false
+ },
+ {
+  "name": "Mekane Iyesus Church",
+  "am": "መካነ ኢየሱስ ቤተ ክርስቲያን",
+  "kind": "Worship & Culture",
+  "lat": 7.06016,
+  "lng": 38.47614,
+  "major": false
+ },
+ {
+  "name": "Bete Phage International Church",
+  "am": "ቤተ ፋጌ አለም አቀፍ ቤ/ክ",
+  "kind": "Worship & Culture",
+  "lat": 7.03165,
+  "lng": 38.47179,
+  "major": false
+ },
+ {
+  "name": "Union Academy",
+  "am": "ዩኒየን አካዳሚ",
+  "kind": "Schools & Colleges",
+  "lat": 7.03249,
+  "lng": 38.47591,
+  "major": false
+ },
+ {
+  "name": "Mount Olive School",
+  "am": "ማውንት ኦሊቭ ት/ቤት",
+  "kind": "Schools & Colleges",
+  "lat": 7.04293,
+  "lng": 38.47567,
+  "major": false
+ },
+ {
+  "name": "Hawassa Addis Ketema Highschool",
+  "am": "አዲስ ከተማ ሁለተኛ ደረጃ ት/ቤት",
+  "kind": "Schools & Colleges",
+  "lat": 7.06794,
+  "lng": 38.48564,
+  "major": false
+ },
+ {
+  "name": "Regional Bureau of Agriculture",
+  "am": "ግብርና ቢሮ",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.04978,
+  "lng": 38.48638,
+  "major": false
+ },
+ {
+  "name": "Dalul Pension",
+  "am": "ዳሉል ፔንሲዮን",
+  "kind": "Hotels & Resorts",
+  "lat": 7.05882,
+  "lng": 38.48736,
+  "major": false
+ },
+ {
+  "name": "Ezana Pension",
+  "am": "ኢዛና ፔንሲዮን",
+  "kind": "Hotels & Resorts",
+  "lat": 7.05488,
+  "lng": 38.47786,
+  "major": false
+ },
+ {
+  "name": "Ker-Awud International Hotel",
+  "am": "ከርአውድ ኢንተርናሽናል ሆቴል",
+  "kind": "Hotels & Resorts",
+  "lat": 7.04977,
+  "lng": 38.47643,
+  "major": false
+ },
+ {
+  "name": "Luwa Bar & Restaurant",
+  "am": "ሉዋ ባርና ሬስቶራንት",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.04977,
+  "lng": 38.47547,
+  "major": false
+ },
+ {
+  "name": "Time Café",
+  "am": "ታይም ካፌ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.04835,
+  "lng": 38.47782,
+  "major": false
+ },
+ {
+  "name": "Hani Juice & Pizza",
+  "am": "ሃኒ ጁስና ፒዛ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.04828,
+  "lng": 38.47697,
+  "major": false
+ },
+ {
+  "name": "Dukamo Coffee",
+  "am": "ዱካሞ ቡና",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.04736,
+  "lng": 38.47848,
+  "major": false
+ },
+ {
+  "name": "St. Gabriel Church",
+  "am": "ቅዱስ ገብርኤል",
+  "kind": "Worship & Culture",
+  "lat": 7.0469,
+  "lng": 38.48063,
+  "major": false
+ },
+ {
+  "name": "Tabor Kale Heywet",
+  "am": "ታቦር ቃለ ሕይወት",
+  "kind": "Worship & Culture",
+  "lat": 7.03442,
+  "lng": 38.47966,
+  "major": false
+ },
+ {
+  "name": "Hayole Primary School",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.03449,
+  "lng": 38.48938,
+  "major": false
+ },
+ {
+  "name": "Ayni's School",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.07952,
+  "lng": 38.48561,
+  "major": false
+ },
+ {
+  "name": "General Para Medical College",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.08084,
+  "lng": 38.48593,
+  "major": false
+ },
+ {
+  "name": "Hiyawtesfa School",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.08157,
+  "lng": 38.48626,
+  "major": false
+ },
+ {
+  "name": "Alamura High School",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.02735,
+  "lng": 38.48681,
+  "major": false
+ },
+ {
+  "name": "Hawassa Agricultural College",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.05553,
+  "lng": 38.47181,
+  "major": false
+ },
+ {
+  "name": "Gebya Dar Primary and Secondary School",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.05894,
+  "lng": 38.472,
+  "major": false
+ },
+ {
+  "name": "Hawassa University Institute of Technology",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.04784,
+  "lng": 38.49916,
+  "major": false
+ },
+ {
+  "name": "Ethiopia Tikdem Primary School",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.05443,
+  "lng": 38.48584,
+  "major": false
+ },
+ {
+  "name": "St. Daniel Comboni Secondary School",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.04465,
+  "lng": 38.46855,
+  "major": false
+ },
+ {
+  "name": "Cecilia School (Alamura)",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.02252,
+  "lng": 38.49049,
+  "major": false
+ },
+ {
+  "name": "Cecilia School (Menehariya)",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.0458,
+  "lng": 38.48944,
+  "major": false
+ },
+ {
+  "name": "Aleph Academy",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.06182,
+  "lng": 38.47788,
+  "major": false
+ },
+ {
+  "name": "Chora Drivers Training Center",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.05592,
+  "lng": 38.47528,
+  "major": false
+ },
+ {
+  "name": "HU College of Agriculture Library",
+  "am": "",
+  "kind": "Schools & Colleges",
+  "lat": 7.07355,
+  "lng": 38.48628,
+  "major": false
+ },
+ {
+  "name": "Mini Shop",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.05809,
+  "lng": 38.49984,
+  "major": false
+ },
+ {
+  "name": "Hawi Stationery",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.05078,
+  "lng": 38.48248,
+  "major": false
+ },
+ {
+  "name": "Alliance Building (tickets)",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.04875,
+  "lng": 38.47834,
+  "major": false
+ },
+ {
+  "name": "Abazir Supermarket",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.04866,
+  "lng": 38.47718,
+  "major": false
+ },
+ {
+  "name": "Abezir Supermarket",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.05044,
+  "lng": 38.47545,
+  "major": false
+ },
+ {
+  "name": "Mesfin Butcher",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.05191,
+  "lng": 38.47642,
+  "major": false
+ },
+ {
+  "name": "Tibeba Tadesse Metal Work",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.04954,
+  "lng": 38.47145,
+  "major": false
+ },
+ {
+  "name": "Goat Market (Saturdays)",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.05786,
+  "lng": 38.49361,
+  "major": false
+ },
+ {
+  "name": "Addisu Gebiya Market",
+  "am": "አዲሱ ገበያ",
+  "kind": "Shops & Markets",
+  "lat": 7.02114,
+  "lng": 38.49536,
+  "major": false
+ },
+ {
+  "name": "Fruit Market",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.04886,
+  "lng": 38.48651,
+  "major": false
+ },
+ {
+  "name": "New-Tech Computer & Mobile Repair",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.04968,
+  "lng": 38.48472,
+  "major": false
+ },
+ {
+  "name": "Berhan Women's Clothes & Beauty",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.0557,
+  "lng": 38.48574,
+  "major": false
+ },
+ {
+  "name": "Hany Supermarket",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.05016,
+  "lng": 38.4672,
+  "major": false
+ },
+ {
+  "name": "Dave Mobile Repair",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.04983,
+  "lng": 38.48603,
+  "major": false
+ },
+ {
+  "name": "Hawassa Building Materials",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.05695,
+  "lng": 38.4765,
+  "major": false
+ },
+ {
+  "name": "Hawassa Global Automotive",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.05758,
+  "lng": 38.47168,
+  "major": false
+ },
+ {
+  "name": "Wedding Dress Shop",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.04979,
+  "lng": 38.47503,
+  "major": false
+ },
+ {
+  "name": "Medi Decor",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.05537,
+  "lng": 38.47646,
+  "major": false
+ },
+ {
+  "name": "Sultan Boutique",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.04526,
+  "lng": 38.49013,
+  "major": false
+ },
+ {
+  "name": "Ethio Computer School Shop",
+  "am": "",
+  "kind": "Shops & Markets",
+  "lat": 7.04933,
+  "lng": 38.48696,
+  "major": false
+ },
+ {
+  "name": "Ethio Telecom (West)",
+  "am": "ኢትዮ ቴሌኮም (ምዕራብ)",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.05232,
+  "lng": 38.47097,
+  "major": false
+ },
+ {
+  "name": "Mother Teresa's Home",
+  "am": "",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.07051,
+  "lng": 38.47926,
+  "major": false
+ },
+ {
+  "name": "SOS Children's Villages",
+  "am": "",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.07729,
+  "lng": 38.48362,
+  "major": false
+ },
+ {
+  "name": "YMCA",
+  "am": "",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.07686,
+  "lng": 38.48395,
+  "major": false
+ },
+ {
+  "name": "Urban Development & Housing",
+  "am": "",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.04812,
+  "lng": 38.47808,
+  "major": false
+ },
+ {
+  "name": "South Water Works Enterprise",
+  "am": "",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.05611,
+  "lng": 38.49336,
+  "major": false
+ },
+ {
+  "name": "UN World Food Programme",
+  "am": "",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.04727,
+  "lng": 38.47463,
+  "major": false
+ },
+ {
+  "name": "Ethiopian Airlines",
+  "am": "ኢትዮጵያ አየር መንገድ",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.05193,
+  "lng": 38.48341,
+  "major": false
+ },
+ {
+  "name": "SNNP Agriculture Bureau",
+  "am": "",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.06076,
+  "lng": 38.48923,
+  "major": false
+ },
+ {
+  "name": "Ethiopian Electric Utility",
+  "am": "",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.04798,
+  "lng": 38.48767,
+  "major": false
+ },
+ {
+  "name": "Social Security Office",
+  "am": "",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.0431,
+  "lng": 38.48269,
+  "major": false
+ },
+ {
+  "name": "Fitselec",
+  "am": "",
+  "kind": "Gov & NGO Offices",
+  "lat": 7.04794,
+  "lng": 38.4877,
+  "major": false
+ },
+ {
+  "name": "Hawassa University Referral Hospital",
+  "am": "ሀዋሳ ዩኒቨርስቲ ሪፈራል ሆስፒታል",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.02743,
+  "lng": 38.46556,
+  "major": false
+ },
+ {
+  "name": "Yanet Higher Specialized Clinic",
+  "am": "",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.02457,
+  "lng": 38.46938,
+  "major": false
+ },
+ {
+  "name": "Holly Bethel Dental Clinic",
+  "am": "",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.0494,
+  "lng": 38.48694,
+  "major": false
+ },
+ {
+  "name": "Health Center",
+  "am": "ጤና ጣቢያ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.04752,
+  "lng": 38.51131,
+  "major": false
+ },
+ {
+  "name": "Commercial Bank of Ethiopia (Main Branch)",
+  "am": "የኢትዮጵያ ንግድ ባንክ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.05267,
+  "lng": 38.47034,
+  "major": false
+ },
+ {
+  "name": "Commercial Bank of Ethiopia (Sumuda)",
+  "am": "ንግድ ባንክ (ሱሙዳ)",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.05198,
+  "lng": 38.4835,
+  "major": false
+ },
+ {
+  "name": "Commercial Bank of Ethiopia (Piassa)",
+  "am": "ንግድ ባንክ (ፒያሳ)",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.05138,
+  "lng": 38.47365,
+  "major": false
+ },
+ {
+  "name": "Commercial Bank of Ethiopia (Atote)",
+  "am": "ንግድ ባንክ (አቶቴ)",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.03751,
+  "lng": 38.48543,
+  "major": false
+ },
+ {
+  "name": "Commercial Bank of Ethiopia (Menehariya)",
+  "am": "ንግድ ባንክ (መነሃሪያ)",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.04794,
+  "lng": 38.48795,
+  "major": false
+ },
+ {
+  "name": "Bunna Bank",
+  "am": "ቡና ባንክ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.04861,
+  "lng": 38.47712,
+  "major": false
+ },
+ {
+  "name": "Bank of Abyssinia (Piassa)",
+  "am": "አቢሲኒያ ባንክ (ፒያሳ)",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.05128,
+  "lng": 38.47379,
+  "major": false
+ },
+ {
+  "name": "Bank of Abyssinia (Arab Sefer)",
+  "am": "አቢሲኒያ ባንክ (አረብ ሰፈር)",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.06008,
+  "lng": 38.47901,
+  "major": false
+ },
+ {
+  "name": "Addis International Bank",
+  "am": "አዲስ ኢንተርናሽናል ባንክ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.05819,
+  "lng": 38.47766,
+  "major": false
+ },
+ {
+  "name": "Oromia International Bank",
+  "am": "ኦሮሚያ ባንክ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.04849,
+  "lng": 38.47846,
+  "major": false
+ },
+ {
+  "name": "Tsehay Bank (Hawassa)",
+  "am": "ፀሐይ ባንክ",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.05097,
+  "lng": 38.47458,
+  "major": false
+ },
+ {
+  "name": "Tsehay Bank (Arab Sefer)",
+  "am": "ፀሐይ ባንክ (አረብ ሰፈር)",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.05589,
+  "lng": 38.47641,
+  "major": false
+ },
+ {
+  "name": "Dashen Bank (Menehariya)",
+  "am": "ዳሸን ባንክ (መነሃሪያ)",
+  "kind": "Cafés, Banks & Health",
+  "lat": 7.04897,
+  "lng": 38.48743,
+  "major": false
+ }
+]

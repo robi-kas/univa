@@ -6749,6 +6749,32 @@ img[data-sk].is-loaded { opacity: 1; }
 .leaflet-container { font: inherit; }
 .leaflet-tooltip { font-size: 12px; font-weight: 600; }
 :root[data-theme="dark"] .co-map, :root[data-theme="dark"] .ord-track, :root[data-theme="dark"] .cb-map { background: #1a1a1a; }
+/* Map search, draggable pin and hand-made place names (map/map.ts) */
+.map-pin { border-radius: 50%; background: #121212; border: 3px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,.35), 0 0 0 6px rgba(18,18,18,.14); cursor: grab; }
+.map-pin:active { cursor: grabbing; }
+:root[data-theme="dark"] .map-pin { background: #ededeb; border-color: #121212; box-shadow: 0 2px 8px rgba(0,0,0,.6), 0 0 0 6px rgba(237,237,235,.16); }
+.leaflet-top.leaflet-left .map-find { margin: 10px 0 0 10px; }
+.leaflet-top:has(.map-find) { z-index: 1001; } /* the results open over the zoom buttons */
+.map-find { position: relative; width: 300px; font: inherit; }
+.map-find-in { width: 100%; height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(0,0,0,.14); background: #fff; color: #121212; font: inherit; font-size: 16px; box-shadow: 0 4px 16px rgba(0,0,0,.12); outline: none; -webkit-appearance: none; appearance: none; }
+.map-find-in:focus { border-color: #121212; box-shadow: 0 0 0 3px rgba(18,18,18,.12), 0 4px 16px rgba(0,0,0,.12); }
+.map-find-list { position: absolute; top: 46px; left: 0; right: 0; margin: 0; padding: 4px; list-style: none; max-height: min(260px, 52vh); overflow-y: auto; overscroll-behavior: contain; background: #fff; color: #121212; border: 1px solid rgba(0,0,0,.12); border-radius: 14px; box-shadow: 0 12px 32px rgba(0,0,0,.18); }
+.map-find-list li { display: grid; gap: 1px; padding: 9px 10px; border-radius: 10px; cursor: pointer; line-height: 1.25; }
+.map-find-list li b { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.map-find-list li small { font-size: 12px; color: #6b6b68; }
+.map-find-list li:hover, .map-find-list li[aria-selected="true"] { background: #f1f1ef; }
+.map-find-list .map-find-none { cursor: default; color: #6b6b68; font-size: 13px; }
+.map-find-list .map-find-none:hover { background: none; }
+:root[data-theme="dark"] .map-find-in, :root[data-theme="dark"] .map-find-list { background: #1c1c1c; color: #ededeb; border-color: rgba(255,255,255,.14); }
+:root[data-theme="dark"] .map-find-in:focus { border-color: #ededeb; }
+:root[data-theme="dark"] .map-find-list li:hover, :root[data-theme="dark"] .map-find-list li[aria-selected="true"] { background: #2a2a2a; }
+:root[data-theme="dark"] .map-find-list li small, :root[data-theme="dark"] .map-find-list .map-find-none { color: #a3a3a0; }
+.leaflet-tooltip.map-place-lbl { padding: 0; background: none; border: 0; box-shadow: none; color: #3a3a38; font-size: 11px; font-weight: 500; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff; }
+.leaflet-tooltip.map-place-lbl::before { display: none; }
+.map-place-anchor { pointer-events: none; }
+.map-find-in::-webkit-search-cancel-button { filter: grayscale(1); cursor: pointer; }
+:root[data-theme="dark"] .leaflet-tooltip.map-place-lbl { color: #c8c8c4; text-shadow: 0 0 3px #1a1a1a, 0 0 3px #1a1a1a, 0 0 2px #1a1a1a; }
+@media (max-width: 480px) { .co-map { height: 340px; } }
 
 /* ---- discovery: shops directory and shop pages (storefront colours) ---- */
 .shops-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; margin: 8px 0 14px; }

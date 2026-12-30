@@ -118,6 +118,21 @@ export type V = ReturnType<typeof view>;
 
 export { localPhone };
 
+const placesJson = version('map/places.json');
+const PLACE_KINDS = ['food', 'stay', 'bank', 'health', 'school', 'worship', 'shop', 'transit', 'gov', 'nature', 'area', 'road', 'square', 'place'] as const;
+/**
+ * A map to pin a place on (checkout, a shop's location, the pickup point), with place search and "use my location".
+ * The pin fills the hidden inputs `lat` and `lng` (their ids). Needs `page({ map: true })`.
+ */
+export function pinPicker(v: V, o: { lat: string; lng: string; label: string; cls: 'co-map' | 'cb-map'; clear?: boolean; statusCls?: string }) {
+  const { t } = v, kinds = JSON.stringify(Object.fromEntries(PLACE_KINDS.map((k) => [k, t(`mk_${k}`)])));
+  return html`<div class="${o.cls}" data-map-pick data-lat="${o.lat}" data-lng="${o.lng}" data-places="${placesJson}" data-kinds="${kinds}"
+      data-search="${t('mapSearch')}" data-none="${t('mapNone')}" data-done="${t('pinDone')}" data-outside="${t('pinOutside')}" data-finding="${t('pinFinding')}"
+      data-denied="${t('pinDenied')}" data-nofix="${t('pinNoFix')}" data-mine="${t('pinMine')}" data-rough="${t('pinRough')}" data-near="${t('pinNear')}"
+      role="application" aria-label="${o.label}"></div>
+    <div class="co-pin-acts"><button type="button" class="btn" data-map-locate>${icon('pin')}<span>${t('pinLocate')}</span></button>${o.clear ? html`<button type="button" class="link" data-map-clear>${t('pinClear')}</button>` : ''}<span class="${o.statusCls ?? 'hint'}" data-map-status aria-live="polite"></span></div>`;
+}
+
 export type Page = {
   title: string;
   desc?: string;

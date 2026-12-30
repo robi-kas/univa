@@ -23,7 +23,7 @@ import { anyItem, byPids, itemsOfMerchant, categoryCounts, categoryPhotos, clean
 import { checkPayments } from '../verify.ts';
 import { steps, tgKey } from './account.ts';
 import { HELP, HELP_KEYS } from '../views/help.ts';
-import { crumbs, crumbsLd, eyebrow, field, glass, heroImg, heroSmall, icon, localPhone, page, verifiedBadge, view, type V } from '../views/layout.ts';
+import { crumbs, crumbsLd, eyebrow, field, glass, heroImg, pinPicker, heroSmall, icon, localPhone, page, verifiedBadge, view, type V } from '../views/layout.ts';
 import { filterQuery, grid, listing, searchBar } from '../views/shop.ts';
 import { receipt } from '../views/receipt.ts';
 import { can } from '../roles.ts';
@@ -213,7 +213,7 @@ pub.get('/shops', async (c) => {
   const trail = [{ name: t('home'), path: '/' }, { name: t('shopsNav') }];
   return page(c, { title: t('shopsTitle'), desc: t('shopsDesc'), path: '/shops', index: !at, body: html`<div class="wrap page-top">${crumbs(v, trail)}
     <div class="shops-head"><div><h1>${t('shopsTitle')}</h1><p class="soft">${t(at ? 'shopsNearSub' : 'shopsSub')}</p></div>
-      <div class="shops-acts">${at ? html`<a class="btn" href="${u('/shops')}">${t('shopsAll')}</a>` : ''}<button type="button" class="btn main" data-near-me data-busy="${t('pinFinding')}" data-denied="${t('pinDenied')}">${icon('pin')}<span>${t('shopsNearMe')}</span></button></div></div>
+      <div class="shops-acts">${at ? html`<a class="btn" href="${u('/shops')}">${t('shopsAll')}</a>` : ''}<button type="button" class="btn main" data-near-me data-busy="${t('pinFinding')}" data-denied="${t('pinDenied')}" data-nofix="${t('pinNoFix')}">${icon('pin')}<span>${t('shopsNearMe')}</span></button></div></div>
     <p class="hint" data-near-status aria-live="polite"></p>
     ${shops.length ? html`<ul class="shops-grid">${shops.map((m) => html`<li><a class="shop-card" href="${u(`/shops/${m.slug}`)}">
       <span class="shop-av" aria-hidden="true">${m.shop_name.trim().split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 2).toUpperCase()}</span>
@@ -239,7 +239,7 @@ pub.get('/food', async (c) => {
   const trail = [{ name: t('home'), path: '/' }, { name: t('foodNav') }];
   return page(c, { title: t('foodTitle'), desc: t('foodDesc'), path: '/food', index: !at, body: html`<div class="wrap page-top">${crumbs(v, trail)}
     <div class="shops-head"><div><h1>${t('foodTitle')}</h1><p class="soft">${t('foodSub')}</p></div>
-      <div class="shops-acts">${at ? html`<a class="btn" href="${u('/food')}">${t('shopsAll')}</a>` : ''}<button type="button" class="btn main" data-near-me data-busy="${t('pinFinding')}" data-denied="${t('pinDenied')}">${icon('pin')}<span>${t('shopsNearMe')}</span></button></div></div>
+      <div class="shops-acts">${at ? html`<a class="btn" href="${u('/food')}">${t('shopsAll')}</a>` : ''}<button type="button" class="btn main" data-near-me data-busy="${t('pinFinding')}" data-denied="${t('pinDenied')}" data-nofix="${t('pinNoFix')}">${icon('pin')}<span>${t('shopsNearMe')}</span></button></div></div>
     <p class="hint" data-near-status aria-live="polite"></p>
     ${holidayNote(v)}
     <div class="fast-bar${fastToday ? ' is-today' : ''}"><span>${icon('cookie')}<b>${t(fastToday ? 'fastToday' : 'fastNotToday')}</b></span><a class="btn${fastOnly ? ' main' : ''}" href="${u('/food')}${fastOnly ? '' : '?fasting=1'}"${fastOnly ? ' aria-current="true"' : ''}>${t(fastOnly ? 'fastShowAll' : 'fastOnly')}</a></div>
@@ -683,8 +683,7 @@ async function orderBox(c: C, total: number, bad: boolean, val: Partial<OrderFor
   ${vehicles.length > 1 ? html`<fieldset class="field co-vehicles"><legend>${t('vehPick')}</legend><div class="co-veh-row">${vehicles.map((x, n) => html`<label class="co-veh"><input type="radio" name="vehicle_id" value="${x.id}"${(val.vehicle_id ? String(x.id) === val.vehicle_id : n === 0) ? ' checked' : ''}><span><b>${vehicleName(x, v.lang)}</b><small>${x.fee ? `+${money(v.lang, x.fee)}` : t('vehNoExtra')}</small></span></label>`)}</div></fieldset>` : ''}
   <fieldset class="field co-pin"><legend>${t('pinTitle')}</legend><p class="hint">${t('pinHint')}</p>
     <input type="hidden" id="f-lat" name="lat" value="${val.lat ?? ''}"><input type="hidden" id="f-lng" name="lng" value="${val.lng ?? ''}">
-    <div class="co-map" data-map-pick data-lat="f-lat" data-lng="f-lng" data-done="${t('pinDone')}" data-outside="${t('pinOutside')}" data-finding="${t('pinFinding')}" data-denied="${t('pinDenied')}" role="application" aria-label="${t('pinTitle')}"></div>
-    <div class="co-pin-acts"><button type="button" class="btn" data-map-locate>${icon('pin')}<span>${t('pinLocate')}</span></button><button type="button" class="link" data-map-clear>${t('pinClear')}</button><span class="hint" data-map-status aria-live="polite"></span></div>
+    ${pinPicker(v, { lat: 'f-lat', lng: 'f-lng', label: t('pinTitle'), cls: 'co-map', clear: true })}
   </fieldset>
   ${field(v, { name: 'address', label: t('address'), value: val.address, error: e.address, hint: t('addressHint'), required: true, attrs: 'autocomplete="street-address" maxlength="200"' })}
   ${banks.length ? html`<fieldset class="plainset"><legend>${t('payMethodPick')}</legend>

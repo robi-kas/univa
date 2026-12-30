@@ -3291,18 +3291,85 @@ initProgressBars();
   }
 })();
 
-// "Shops near you": ask the phone where it is, then reload the list sorted by distance (the position is only in the address).
+// Where am I? The browser's location first, Telegram's own location inside the Mini App (Telegram's in-app browser often
+// gives pages no location; inside web.telegram.org the page is in a frame, where browsers never ask). Used by the map
+// pickers (public/map.js) and "Shops near you". Rejects with Error('denied') when location is off, Error('nofix') otherwise.
+(() => {
+  // Telegram passes its version in the address of the first page only; keep it for the next pages of the visit.
+  try {
+    const v = new URLSearchParams(location.hash.slice(1)).get('tgWebAppVersion');
+    if (v) sessionStorage.setItem('univa-tg', v);
+  } catch { /* storage may be off */ }
+  const tgVersion = () => { try { return Number.parseFloat(sessionStorage.getItem('univa-tg') || '') || 0; } catch { return 0; } };
+  const waiting = new Map();
+  const heard = (type, data) => { const w = waiting.get(type); if (w) { waiting.delete(type); w(data || {}); } };
+  // Telegram answers by calling window.Telegram.WebView.receiveEvent (apps) or by a message from the parent frame (web).
+  window.Telegram = window.Telegram || {};
+  const view = (window.Telegram.WebView = window.Telegram.WebView || {});
+  const before = view.receiveEvent;
+  view.receiveEvent = (type, data) => { heard(type, data); if (typeof before === 'function') before(type, data); };
+  addEventListener('message', (e) => {
+    if (e.source !== window.parent || e.origin !== 'https://web.telegram.org' || typeof e.data !== 'string') return;
+    try { const m = JSON.parse(e.data); if (m && m.eventType) heard(m.eventType, m.eventData); } catch { /* not for us */ }
+  });
+  const tgSend = (type, answer, ms) => new Promise((ok) => {
+    const done = (d) => { clearTimeout(timer); ok(d); };
+    const timer = setTimeout(() => { waiting.delete(answer); ok(null); }, ms);
+    waiting.set(answer, done);
+    try {
+      if (window.TelegramWebviewProxy) window.TelegramWebviewProxy.postEvent(type, '{}');
+      else if (window.external && 'notify' in window.external) window.external.notify(JSON.stringify({ eventType: type, eventData: {} }));
+      else if (window.parent !== window) window.parent.postMessage(JSON.stringify({ eventType: type, eventData: {} }), 'https://web.telegram.org');
+      else done(null);
+    } catch { done(null); }
+  });
+  const fromTelegram = async () => {
+    if (tgVersion() < 8) return null; // Telegram's location for Mini Apps came with version 8.0
+    const check = await tgSend('web_app_check_location', 'location_checked', 3000);
+    if (!check || !check.available) return null;
+    if (check.access_requested && !check.access_granted) throw new Error('denied');
+    const got = await tgSend('web_app_request_location', 'location_requested', 30000);
+    if (got && got.available && typeof got.latitude === 'number') return { lat: got.latitude, lng: got.longitude, acc: got.horizontal_accuracy || undefined };
+    if (got && got.available === false) throw new Error('denied');
+    return null;
+  };
+  const once = (opts) => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(
+    (p) => ok({ lat: p.coords.latitude, lng: p.coords.longitude, acc: p.coords.accuracy }), no, opts));
+  const fromBrowser = async () => {
+    if (!navigator.geolocation) throw new Error('nofix');
+    try { return await once({ enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 }); }
+    catch (e) {
+      if (e && e.code === 1) throw new Error('denied');
+      // No GPS fix in time (indoors, or a computer): a rougher position from Wi-Fi or the network is better than nothing.
+      try { return await once({ enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 }); }
+      catch (e2) { throw new Error(e2 && e2.code === 1 ? 'denied' : 'nofix'); }
+    }
+  };
+  window.univaLocate = async () => {
+    let tgDenied = false;
+    try { const w = await fromTelegram(); if (w) return w; } catch { tgDenied = true; }
+    try { return await fromBrowser(); }
+    catch (e) { throw new Error(tgDenied ? 'denied' : e.message); }
+  };
+})();
+
+// "Shops near you": ask where the phone is, then reload the list sorted by distance (the position is only in the address).
 (() => {
   const btn = document.querySelector('[data-near-me]');
-  if (!btn || !navigator.geolocation) return;
+  if (!btn) return;
   const status = document.querySelector('[data-near-status]');
-  btn.addEventListener('click', () => {
+  btn.addEventListener('click', async () => {
     if (status) status.textContent = btn.dataset.busy || '';
-    navigator.geolocation.getCurrentPosition((p) => {
+    btn.disabled = true;
+    try {
+      const p = await window.univaLocate();
       const url = new URL(location.href);
-      url.searchParams.set('near', `${p.coords.latitude.toFixed(4)},${p.coords.longitude.toFixed(4)}`);
+      url.searchParams.set('near', `${p.lat.toFixed(4)},${p.lng.toFixed(4)}`);
       location.href = url.toString();
-    }, () => { if (status) status.textContent = btn.dataset.denied || ''; }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 });
+    } catch (e) {
+      if (status) status.textContent = (e.message === 'denied' ? btn.dataset.denied : btn.dataset.nofix) || btn.dataset.denied || '';
+      btn.disabled = false;
+    }
   });
 })();
 

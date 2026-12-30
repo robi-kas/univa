@@ -20,7 +20,8 @@
     "check": "tsc --noEmit",
     "test": "node --test test/*.test.ts",
     "map": "node map/build.ts",
-    "map:data": "sh map/data.sh"
+    "map:data": "sh map/data.sh",
+    "map:places": "node map/places.ts"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.13",
@@ -32,6 +33,8 @@
     "unpdf": "^3.1.0"
   },
   "devDependencies": {
+    "@mapbox/vector-tile": "^2.0.5",
+    "@protomaps/basemaps": "^5.7.2",
     "@types/leaflet": "^1.9.23",
     "@types/node": "^26.6.12",
     "@types/nodemailer": "^8.0.2",
@@ -39,6 +42,8 @@
     "esbuild": "^0.28.1",
     "gsap": "^3.15.1",
     "leaflet": "^1.9.4",
+    "pbf": "^4.0.2",
+    "pmtiles": "^3.2.1",
     "preact": "^10.29.8",
     "protomaps-leaflet": "^5.1.0",
     "supabase": "^3.7.0",

@@ -21,7 +21,7 @@ import { taskSocialIcon } from './rewards.ts';
 import { ordersMark, shopMark } from '../live.ts';
 import { checkMail, dropMail, emailAddress, readMail, saveMail } from '../mail.ts';
 import { dropWa, readWa, saveWa, waNumber } from '../whatsapp.ts';
-import { eyebrow, field, icon, localPhone, page, uploadZone, verifiedBadge, view, type V } from '../views/layout.ts';
+import { eyebrow, field, icon, localPhone, page, pinPicker, uploadZone, verifiedBadge, view, type V } from '../views/layout.ts';
 import { HELP } from '../views/help.ts';
 import { STAFF_ROLES, can, canOpen, guard, isStaffRole, type Perm, type StaffRole } from '../roles.ts';
 import { MERCHANT_STATUSES, merchantById, merchantNames, setMerchantStatus, type Merchant, type MerchantStatus } from '../merchants.ts';
@@ -2610,8 +2610,7 @@ owner.get('/owner/riders', async (c) => {
     <section class="cms-card" id="pickup"><div class="section-heading"><h2>${t('pickupPoint')}</h2></div><p class="soft">${t('pickupSub')}</p>
       ${edit ? html`<form method="post" action="${u('/owner/riders/pickup')}" class="stack">
         <input type="hidden" id="pk-lat" name="lat" value="${pickup?.lat ?? ''}"><input type="hidden" id="pk-lng" name="lng" value="${pickup?.lng ?? ''}">
-        <div class="cb-map" data-map-pick data-lat="pk-lat" data-lng="pk-lng" data-done="${t('pinDone')}" data-outside="${t('pinOutside')}" data-finding="${t('pinFinding')}" data-denied="${t('pinDenied')}" role="application" aria-label="${t('pickupPoint')}"></div>
-        <div class="co-pin-acts"><button type="button" class="btn" data-map-locate>${icon('pin')}<span>${t('pinLocate')}</span></button><span class="soft" data-map-status aria-live="polite"></span></div>
+        ${pinPicker(v, { lat: 'pk-lat', lng: 'pk-lng', label: t('pickupPoint'), cls: 'cb-map', statusCls: 'soft' })}
         <button class="btn main">${t('saveChanges')}</button>
       </form>` : html`<p>${pickup ? `${pickup.lat}, ${pickup.lng}` : '—'}</p>`}
     </section>

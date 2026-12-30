@@ -394,7 +394,9 @@ test('delivery vehicles: the delivery team sets them, customers pick one at chec
   await edit(bike.id as number, { name_en: 'Bike', fee: '0', active: '1' }); await edit(motor.id as number, { name_en: 'Motor', fee: '0', active: '1' });
   // Checkout: the fee comes from the list; a made-up vehicle falls back to the first one.
   const i = await add2();
-  assert.match((await get('/bag', { cookie: `${await buyer()}; bag=${i.pid}.0.1` })).text, /Delivery by/);
+  const bagPage = (await get('/bag', { cookie: `${await buyer()}; bag=${i.pid}.0.1` })).text;
+  assert.match(bagPage, /Delivery by/);
+  assert.match(bagPage, /data-map-pick[^>]*data-places="\/map\/places\.json\?v=/, 'the checkout pin has place search');
   const a = await paying(i.pid, 1, { vehicle_id: String(car.id) }), oa = await by(a);
   assert.deepEqual([oa.vehicle_id, oa.vehicle_fee, oa.delivery_fee, oa.total], [car.id, 100, 100, 1000]);
   const b = await paying(i.pid, 1, { vehicle_id: '999999' }), ob = await by(b);
@@ -479,7 +481,12 @@ test('maps: checkout pins, live rider location from Telegram, tracking only whil
   assert.equal((await get(`/order/${randomId(22)}/where`)).status, 404);
   // The map file answers ranges.
   const r = await get('/map/hawassa.pmtiles', { headers: { range: 'bytes=0-15' } });
-  assert.ok(r.status === 206 || r.status === 404, String(r.status));
+  assert.ok(r.status === 206 || r.status === 404, String(r.status));  // Pin maps carry the place search: our own list, served from here, with Amharic names.
+  const places = await get('/map/places.json');
+  assert.equal(places.status, 200);
+  const list = JSON.parse(places.text) as [string, string, string, number, number, number][];
+  assert.ok(list.length > 300 && list.some((p) => p[0] === 'Piassa' && p[1] === 'ፒያሳ'), 'Piassa, with its Amharic name');
+  assert.ok(list.every((p) => p[3] > 6.6 && p[3] < 7.35 && p[4] > 38.2 && p[4] < 38.8), 'every place is inside the delivery area');
 });
 test('discovery: shops near you, shop pages, sold by — only approved shops with products on show', async () => {
   const biz = await staff('0911600701', ['business']), prod = await staff('0911600702', ['product']);

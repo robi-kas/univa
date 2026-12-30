@@ -13,7 +13,7 @@ import { balanceOf, commissionOf, pendingOf } from '../money.ts';
 import { dropFiles, photosOf } from '../photos.ts';
 import { MIN, limit } from '../security.ts';
 import { anyItem, itemsOfMerchant, oneLine, sizesOf, slugOf, stockOf, str, type Item } from '../shop.ts';
-import { field, icon, localPhone, page, view } from '../views/layout.ts';
+import { field, icon, localPhone, page, pinPicker, view } from '../views/layout.ts';
 import { portalNav, type PortalItem } from '../views/portal.ts';
 import { readPin } from '../geo.ts';
 import { FOOD, isOpen, kitchenStep, validHm } from '../food.ts';
@@ -183,8 +183,7 @@ function profilePage(c: C, m: Merchant, v: Partial<Apply & { payout_provider: st
       ${shopFields(c, v, e)}
       <h2>${t('sellerWhere')}</h2><p class="soft">${t('sellerWhereSub')}</p>
       <input type="hidden" id="sp-lat" name="lat" value="${v.lat ?? ''}"><input type="hidden" id="sp-lng" name="lng" value="${v.lng ?? ''}">
-      <div class="cb-map" data-map-pick data-lat="sp-lat" data-lng="sp-lng" data-done="${t('pinDone')}" data-outside="${t('pinOutside')}" data-finding="${t('pinFinding')}" data-denied="${t('pinDenied')}" role="application" aria-label="${t('sellerWhere')}"></div>
-      <div class="co-pin-acts"><button type="button" class="btn" data-map-locate>${icon('pin')}<span>${t('pinLocate')}</span></button><span class="soft" data-map-status aria-live="polite"></span></div>
+      ${pinPicker(vv, { lat: 'sp-lat', lng: 'sp-lng', label: t('sellerWhere'), cls: 'cb-map', statusCls: 'soft' })}
       ${field(vv, { name: 'delivery_km', label: t('sellerRadius'), value: v.delivery_km, error: e.delivery_km, hint: t('sellerRadiusHint'), attrs: 'inputmode="numeric" maxlength="3"' })}
       ${m.kind === 'restaurant' ? html`<h2>${t('sellerHours')}</h2><div class="cms-cols-2">
         ${field(vv, { name: 'open_from', label: t('sellerOpenFrom'), value: v.open_from, error: e.hours, hint: t('sellerHoursHint'), attrs: 'maxlength="5" placeholder="08:00" pattern="[0-2][0-9]:[0-5][0-9]"' })}
