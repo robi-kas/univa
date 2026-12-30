@@ -6,9 +6,10 @@ import { checkPassword, me, needAccount, phoneNumber } from '../auth.ts';
 import { PROVIDERS, providerInfo, type ProviderId } from '../banks.ts';
 import { logAudit } from '../cms.ts';
 import type { C, Env } from '../context.ts';
-import { one, run } from '../db.ts';
+import { all, one, run } from '../db.ts';
 import { ago, money, sizeName, type Key } from '../i18n.ts';
 import { DEFAULT_COMMISSION_BP, merchantOf, shopSlug, type Merchant } from '../merchants.ts';
+import { balanceOf, commissionOf, pendingOf } from '../money.ts';
 import { dropFiles, photosOf } from '../photos.ts';
 import { MIN, limit } from '../security.ts';
 import { anyItem, itemsOfMerchant, oneLine, sizesOf, slugOf, stockOf, str, type Item } from '../shop.ts';
@@ -29,7 +30,7 @@ const initials = (s: string) => (s || 'S').trim().split(/\s+/).map((w) => w[0] ?
 function nav(c: C, on: string, m?: Merchant) {
   const { t, u } = view(c), who = me(c);
   const items = m?.status === 'approved'
-    ? [{ p: '/seller', k: 'dashTab', ico: 'dashboard' }, { p: '/seller/items', k: 'sellerProducts', ico: 'shirt' }, { p: '/seller/profile', k: 'sellerProfile', ico: 'store' }]
+    ? [{ p: '/seller', k: 'dashTab', ico: 'dashboard' }, { p: '/seller/orders', k: 'sellerOrders', ico: 'box' }, { p: '/seller/items', k: 'sellerProducts', ico: 'shirt' }, { p: '/seller/earnings', k: 'sellerEarnings', ico: 'card' }, { p: '/seller/profile', k: 'sellerProfile', ico: 'store' }]
     : [{ p: '/seller', k: 'sellerHome', ico: 'store' }];
   const active = items.find((x) => x.p === on);
   return html`<div class="cb-mesh" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -149,7 +150,9 @@ seller.get('/seller', async (c) => {
     <section class="cms-card"><div class="section-heading"><h2>${t('sellerNeedsYou')}</h2><a class="text-link" href="${u('/seller/items')}">${t('sellerProducts')} ${icon('arrow')}</a></div>
       ${rejected || waiting ? html`<ul class="lines">${items.filter((i) => i.review).slice(0, 8).map((i) => html`<li><a href="${u(`/seller/items/${i.pid}`)}">${i.title}</a><b class="${i.review === 'rejected' ? 'err' : ''}">${t(i.review === 'pending' ? 'revWaitingOne' : 'revRejected')}</b></li>`)}</ul>` : html`<p class="soft">${t('sellerAllGood')}</p>`}
     </section>
-    <p class="soft">${t('sellerPayoutsSoon')}</p>
+    <section class="cms-card"><div class="section-heading"><h2>${t('sellerEarnings')}</h2><a class="text-link" href="${u('/seller/earnings')}">${t('sellerEarnings')} ${icon('arrow')}</a></div>
+      <ul class="lines"><li><span>${t('payOwedOne')}</span><b>${money(v.lang, await balanceOf(m.id))}</b></li><li><span>${t('payPendingOne')}</span><b>${money(v.lang, await pendingOf(m.id))}</b></li></ul>
+    </section>
   </div>` });
 });
 
@@ -237,4 +240,48 @@ seller.post('/seller/profile', async (c) => {
     v.shop_name, phoneNumber(v.phone)!, v.city, v.address, v.about, pay.payout_provider, pay.payout_name, pay.payout_account, m.id);
   await logAudit(c, payChanged ? 'seller.payout' : 'seller.profile', `merchant:${m.id}`, payChanged ? `${pay.payout_provider} ••••${pay.payout_account.slice(-4)}` : v.shop_name);
   return c.redirect(view(c).u('/seller/profile?ok=changed'), 303);
+});
+
+/* ---------- Orders and earnings: a merchant sees their own lines, never the customer's details (UNIVA delivers) ---------- */
+type SellerLine = { id: number; order_id: number; title: string; size: string; price: number; qty: number; commission_bp: number; ready_at: number; status: string; refunded_at: number; created_at: number; deliver_on: string };
+seller.get('/seller/orders', async (c) => {
+  const m = await approved(c), v = view(c), { t, u } = v;
+  const lines = await all<SellerLine>(
+    `SELECT l.id, l.order_id, l.title, l.size, l.price, l.qty, l.commission_bp, l.ready_at, o.status, o.refunded_at, o.created_at, o.deliver_on
+     FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE l.merchant_id = ? AND o.status IN ('confirmed', 'done', 'cancelled') AND (o.status <> 'cancelled' OR o.refunded_at > 0)
+     ORDER BY (o.status = 'confirmed' AND l.ready_at = 0) DESC, o.created_at DESC LIMIT 200`, m.id);
+  const state = (l: SellerLine): [string, Key] => l.refunded_at ? ['cancelled', 'refunded'] : l.status === 'done' ? ['confirmed', 'os_done'] : l.ready_at ? ['new', 'lineReady'] : ['new', 'linePrepare'];
+  return page(c, { title: t('sellerOrders'), path: '/seller/orders', body: html`<div class="wrap">${nav(c, '/seller/orders', m)}
+    <div class="dash-page-head"><div><h1>${t('sellerOrders')}</h1><p class="soft">${t('sellerOrdersSub')}</p></div></div>
+    ${lines.length ? html`<ul class="u-list">${lines.map((l) => { const [cls, k] = state(l), gross = l.price * l.qty; return html`<li class="u-card cb-seller-line">
+      <div class="u-card-top"><div>
+        <b class="u-name-line">${t('orderNo', { n: l.order_id })} · ${l.qty}× ${l.title}</b>
+        <p class="soft">${sizeName(v.lang, l.size)} · ${ago(v.lang, l.created_at)}${l.deliver_on ? ` · ${t('toDay')}: ${l.deliver_on}` : ''}</p>
+        <span class="st ${cls}">${t(k)}</span>
+      </div>
+      <div class="u-stats"><span><b>${money(v.lang, gross)}</b> ${t('lineSale')}</span><span><b>${money(v.lang, gross - commissionOf(gross, l.commission_bp))}</b> ${t('lineYours')}</span></div></div>
+      ${l.status === 'confirmed' && !l.ready_at && !l.refunded_at ? html`<form method="post" action="${u(`/seller/orders/${l.id}/ready`)}"><button class="btn main">${icon('check')}<span>${t('lineMarkReady')}</span></button></form>` : ''}
+    </li>`; })}</ul>` : html`<p class="empty">${t('sellerNoOrders')}</p>`}
+  </div>` });
+});
+seller.post('/seller/orders/:line{\\d+}/ready', async (c) => {
+  const m = await approved(c), id = Number(c.req.param('line'));
+  const r = await run("UPDATE order_lines l SET ready_at = ? FROM orders o WHERE l.id = ? AND l.merchant_id = ? AND o.id = l.order_id AND o.status = 'confirmed' AND l.ready_at = 0", Date.now(), id, m.id);
+  if (!r.changes) throw new HTTPException(404);
+  await logAudit(c, 'seller.line_ready', `line:${id}`, m.shop_name);
+  return c.redirect(view(c).u('/seller/orders?ok=changed'), 303);
+});
+const KIND: Record<string, Key> = { sale: 'ledSale', commission: 'ledCommission', refund: 'ledRefund', refund_commission: 'ledRefundCommission', payout: 'ledPayout', adjust: 'ledAdjust' };
+seller.get('/seller/earnings', async (c) => {
+  const m = await approved(c), v = view(c), { t } = v;
+  const [bal, pend, rows] = await Promise.all([balanceOf(m.id), pendingOf(m.id), all<{ kind: string; amount: number; order_id: number | null; note: string; created_at: number }>(
+    'SELECT kind, amount, order_id, note, created_at FROM ledger WHERE merchant_id = ? ORDER BY id DESC LIMIT 200', m.id)]);
+  const tile = (tone: string, k: Key, n: number) => html`<article class="cb-tile cb-${tone} cb-in"><h2 class="cb-tile-h">${t(k)}</h2><p class="cb-fig">${money(v.lang, n)}</p></article>`;
+  return page(c, { title: t('sellerEarnings'), path: '/seller/earnings', body: html`<div class="wrap cb-dash">${nav(c, '/seller/earnings', m)}
+    <div class="dash-page-head"><div><h1>${t('sellerEarnings')}</h1><p class="soft">${t('sellerEarningsSub', { n: (m.commission_bp / 100).toString() })}</p></div></div>
+    <section class="cb-kpis cb-kpis-3">${tile('sky', 'payOwedOne', bal)}${tile('mint', 'payPendingOne', pend)}${tile('lemon', 'payPaidOne', Math.abs(rows.filter((r) => r.kind === 'payout').reduce((s2, r) => s2 + r.amount, 0)))}</section>
+    <section class="cms-card"><h2>${t('ledHead')}</h2>
+      ${rows.length ? html`<ul class="lines">${rows.map((r) => html`<li><span>${t(KIND[r.kind] ?? 'ledAdjust')}${r.order_id ? ` · ${t('orderNo', { n: r.order_id })}` : ''}${r.note ? html` <small class="soft">${r.note}</small>` : ''} <small class="soft">${ago(v.lang, r.created_at)}</small></span><b class="${r.amount < 0 ? 'cb-neg' : ''}">${r.amount < 0 ? '−' : '+'}${money(v.lang, Math.abs(r.amount))}</b></li>`)}</ul>` : html`<p class="soft">${t('ledNone')}</p>`}
+    </section>
+  </div>` });
 });

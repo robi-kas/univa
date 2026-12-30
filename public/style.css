@@ -6712,3 +6712,15 @@ img[data-sk].is-loaded { opacity: 1; }
 .cb-agree { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border-radius: 14px; background: var(--cb-well); font-size: 13.5px; cursor: pointer; }
 .cb-agree input { margin-top: 2px; width: 16px; height: 16px; flex: none; accent-color: var(--cb-text); }
 @media (max-width: 639px) { .cb-reject input, .cb-merch-act input { width: 100%; } .cb-reject, .cb-merch-act { flex-wrap: wrap; } }
+
+/* ---- merchant money: payouts, refunds, earnings ---- */
+.cb-kpis.cb-kpis-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 899px) { .cb-kpis.cb-kpis-3 { grid-template-columns: 1fr; } }
+.cb-refund { margin: 10px 0 4px; }
+.cb-refund > summary { list-style: none; display: inline-flex; cursor: pointer; }
+.cb-refund > summary::-webkit-details-marker { display: none; }
+.cb-refund[open] > summary { margin-bottom: 12px; }
+.cb-refund form { padding: 14px; border-radius: 16px; background: var(--cb-well); }
+.cb-refunded b { color: var(--cb-down); }
+.cb-neg { color: var(--cb-down); }
+.cb-seller-line .st { margin-top: 6px; }

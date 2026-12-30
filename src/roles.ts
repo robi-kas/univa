@@ -20,16 +20,16 @@ export type Perm =
   | 'users.view' | 'users.edit'
   | 'banks.view' | 'banks.edit'
   | 'settings.view' | 'settings.edit' | 'money' | 'integrations'
-  | 'merchants.view' | 'merchants.manage'
+  | 'merchants.view' | 'merchants.manage' | 'payouts.view' | 'payouts.manage' | 'orders.refund'
   | 'audit.view' | 'team.manage' | 'tools';
 
 /** Super admin holds every permission, including any added later. */
 const GRANTS: Record<Exclude<StaffRole, 'super'>, Perm[]> = {
   admin: ['dash.view', 'orders.view', 'orders.pay', 'orders.manage', 'orders.export', 'items.view', 'items.edit', 'reviews.view', 'reviews.edit', 'growth.view', 'growth.edit', 'brand.view', 'brand.edit', 'delivery.view', 'delivery.edit', 'users.view', 'users.edit', 'merchants.view', 'merchants.manage', 'settings.view', 'settings.edit', 'audit.view', 'tools'],
-  business: ['dash.view', 'orders.view', 'orders.export', 'items.view', 'reviews.view', 'growth.view', 'brand.view', 'delivery.view', 'users.view', 'merchants.view', 'merchants.manage', 'audit.view'],
+  business: ['dash.view', 'orders.view', 'orders.export', 'items.view', 'reviews.view', 'growth.view', 'brand.view', 'delivery.view', 'users.view', 'merchants.view', 'merchants.manage', 'payouts.view', 'audit.view'],
   product: ['dash.view', 'items.view', 'items.edit', 'reviews.view', 'reviews.edit', 'tools'],
   delivery: ['dash.view', 'orders.view', 'orders.manage', 'delivery.view', 'delivery.edit'],
-  finance: ['dash.view', 'orders.view', 'orders.pay', 'orders.export', 'users.view', 'banks.view', 'merchants.view', 'audit.view'],
+  finance: ['dash.view', 'orders.view', 'orders.pay', 'orders.refund', 'orders.export', 'users.view', 'banks.view', 'merchants.view', 'payouts.view', 'payouts.manage', 'audit.view'],
   marketing: ['dash.view', 'items.view', 'growth.view', 'growth.edit', 'brand.view', 'brand.edit', 'tools'],
   support: ['dash.view', 'orders.view', 'orders.manage', 'items.view', 'reviews.view', 'delivery.view', 'users.view'],
 };
@@ -69,6 +69,7 @@ const RULES: Rule[] = [
   R('POST', `/owner/orders/${PID}/refuse`, ['orders.pay']),
   R('GET', `/owner/orders/${PID}/proof`, ['orders.pay']),
   R('POST', `/owner/orders/${PID}/delete`, ['orders.delete']),
+  R('POST', `/owner/orders/${PID}/refund`, ['orders.refund']),
   R('GET', '/owner/items', ['items.view']),
   R('GET', '/owner/items/new', ['items.edit']),
   R('POST', '/owner/items/new', ['items.edit']),
@@ -94,6 +95,8 @@ const RULES: Rule[] = [
   R('POST', `/owner/users/${ID}/(status|coins|delete)`, ['users.edit']),
   R('GET', '/owner/merchants', ['merchants.view']),
   R('POST', `/owner/merchants/${ID}/(approve|reject|suspend|reinstate|commission)`, ['merchants.manage']),
+  R('GET', '/owner/payouts', ['payouts.view']),
+  R('POST', `/owner/payouts/${ID}`, ['payouts.manage']),
   R('GET', '/owner/team', ['team.manage']),
   R('POST', `/owner/team(/add|/promote|/${ID}/(roles|remove))`, ['team.manage']),
   R('GET', '/owner/audit', ['audit.view']),

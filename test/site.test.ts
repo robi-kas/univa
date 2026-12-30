@@ -255,6 +255,65 @@ test('merchants: apply, get approved, and their products stay hidden until the s
   assert.equal((await post(`/owner/users/${m.user_id}/delete`, { cookie: boss })).loc, '/owner/users?ok=merchUserDelete');
 });
 const by2 = async (id: number) => (await row('SELECT * FROM merchants WHERE id = ?', id));
+test('merchant money: commission is fixed per order, earnings book on delivery, payouts and refunds keep the ledger right', async () => {
+  const shopA = await customer('0911600201'), shopB = await customer('0911600202');
+  const biz = await staff('0911600211', ['business']), prod = await staff('0911600212', ['product']), fin = await staff('0911600213', ['finance']), sup = await staff('0911600214', ['support']);
+  const mid = async (phone: string) => (await row(`SELECT m.id FROM merchants m JOIN users u ON u.id = m.user_id WHERE u.phone = '+251${phone.slice(1)}'`)).id as number;
+  await apply(shopA, { shop_name: 'Shop A', phone: '0911600201' }); await apply(shopB, { shop_name: 'Shop B', phone: '0911600202' });
+  const a = await mid('0911600201'), b = await mid('0911600202');
+  for (const m of [a, b]) await post(`/owner/merchants/${m}/approve`, { cookie: biz });
+  await sellerAdd(shopA, { title: 'Shop A scarf', s0: '5' });
+  const it = await row("SELECT * FROM items WHERE title = 'Shop A scarf'");
+  await post(`/owner/items/${it.pid}/review`, { cookie: prod, body: { decision: 'approve' } });
+  const bal = async () => (await row('SELECT COALESCE(SUM(amount), 0)::int AS n FROM ledger WHERE merchant_id = ?', a)).n;
+  // The line remembers whose it is and today's commission; a later change does not touch it.
+  const o1 = await paying(it.pid as string);
+  await post(`/owner/merchants/${a}/commission`, { cookie: biz, body: { percent: '20' } });
+  const line = await row('SELECT l.* FROM order_lines l JOIN orders o ON o.id = l.order_id WHERE o.pid = ?', o1);
+  assert.deepEqual([line.merchant_id, line.commission_bp], [a, 1000]);
+  // Paid: pending for the merchant. They see the line (without the customer's details) and mark it handed over; the other shop cannot.
+  assert.equal((await move(o1, 'new', 'confirmed', fin)).status, 303);
+  assert.match((await get('/seller/earnings', { cookie: shopA })).text, /ETB 810/);
+  const ords = (await get('/seller/orders', { cookie: shopA })).text;
+  assert.ok(ords.includes('Shop A scarf') && !ords.includes('Piassa, near the church') && !ords.includes('+251'), 'no customer details for merchants');
+  assert.ok(!(await get('/seller/orders', { cookie: shopB })).text.includes('Shop A scarf'));
+  assert.equal((await post(`/seller/orders/${line.id}/ready`, { cookie: shopB })).status, 404);
+  assert.equal((await post(`/seller/orders/${line.id}/ready`, { cookie: shopA })).status, 303);
+  assert.notEqual((await row('SELECT ready_at FROM order_lines WHERE id = ?', line.id as number)).ready_at, 0);
+  assert.equal(await bal(), 0, 'nothing booked before delivery');
+  // Delivered: sale and commission are booked once.
+  assert.equal((await move(o1, 'confirmed', 'done', sup)).status, 303);
+  assert.deepEqual((await all<Row>('SELECT kind, amount FROM ledger WHERE merchant_id = ? ORDER BY id', a)).map((r) => [r.kind, r.amount]), [['sale', 900], ['commission', -90]]);
+  assert.equal(await bal(), 810);
+  await assert.rejects(run('UPDATE ledger SET amount = 1 WHERE merchant_id = ?', a), /never changed/);
+  await assert.rejects(run('DELETE FROM ledger WHERE merchant_id = ?', a), /never changed/);
+  assert.equal((await post(`/owner/orders/${o1}/delete`, { cookie: boss })).status, 404, 'orders with merchant money are kept');
+  // Payouts: finance only, password, a payout account, never more than owed.
+  const pay = (cookie: string, amount: string, confirm = PW) => post(`/owner/payouts/${a}`, { cookie, body: { amount, reference: 'TX-PAY-001', confirm } });
+  assert.equal((await get('/owner/payouts', { cookie: biz })).status, 200);
+  assert.equal((await pay(biz, '100')).status, 404, 'business managers look, they do not pay');
+  assert.equal((await pay(sup, '100')).status, 404);
+  assert.equal((await pay(fin, '100')).loc, '/owner/payouts?ok=payNoAccount');
+  await post('/seller/profile', { cookie: shopA, body: { shop_name: 'Shop A', phone: '0911600201', city: 'Hawassa', address: 'Piassa, near the bank', about: '', payout_provider: 'telebirr', payout_name: 'Shop A', payout_account: '0911600201', confirm: PW } });
+  assert.equal((await pay(fin, '100', 'wrong-password')).loc, '/owner/payouts?ok=teamBadConfirm');
+  assert.equal((await pay(fin, '811')).loc, '/owner/payouts?ok=payOver');
+  const both = await Promise.all([pay(fin, '500'), pay(fin, '500')]);
+  assert.deepEqual(both.map((r) => r.loc).sort(), ['/owner/payouts?ok=payDone', '/owner/payouts?ok=payOver'], 'two payouts at once: only one passes');
+  assert.equal(await bal(), 310);
+  assert.match((await get('/seller/earnings', { cookie: shopA })).text, /Paid to you/);
+  // Refund after delivery takes the merchant's earnings back (they may end up owing); a second refund is refused.
+  const refund = (pid: string, cookie = fin) => post(`/owner/orders/${pid}/refund`, { cookie, body: { amount: '900', reference: 'RF-0001', note: 'Wrong colour', confirm: PW } });
+  assert.equal((await refund(o1, sup)).status, 404, 'support cannot refund');
+  assert.equal((await refund(o1)).loc, '/owner?status=done&ok=refundedOk');
+  assert.equal(await bal(), 310 - 900 + 90);
+  assert.equal((await refund(o1)).loc, '/owner?status=done&ok=stale');
+  // Refund before delivery cancels the order and puts the piece back; nothing was booked.
+  const before = await left(it.id as number), o2 = await paying(it.pid as string);
+  await move(o2, 'new', 'confirmed', fin);
+  assert.equal((await refund(o2)).loc, '/owner?status=cancelled&ok=refundedOk');
+  assert.deepEqual([(await by(o2)).status, await left(it.id as number)], ['cancelled', before]);
+  assert.equal(await bal(), 310 - 900 + 90);
+});
 test('the shop tools need a sign-in, every one of them', async () => {
   const i = await add(); await order(`${i.pid}.0.1`, 900); const o = (await lastOrder());
   for (const l of ['', '/am']) {

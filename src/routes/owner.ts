@@ -25,6 +25,7 @@ import { eyebrow, field, icon, localPhone, page, uploadZone, verifiedBadge, view
 import { HELP } from '../views/help.ts';
 import { STAFF_ROLES, can, canOpen, guard, isStaffRole, type Perm, type StaffRole } from '../roles.ts';
 import { MERCHANT_STATUSES, merchantById, merchantNames, setMerchantStatus, type Merchant, type MerchantStatus } from '../merchants.ts';
+import { balances, recordPayout, reverseSales } from '../money.ts';
 
 /** Everything the shop does. Staff accounts are made on the command line only: signing up on the site never gives access here. */
 export const owner = new Hono<Env>();
@@ -58,6 +59,7 @@ const tabs = (c: C, on: string) => {
       { p: '/owner/items', k: 'myItems', ico: 'shirt' },
       { p: '/owner/categories', k: 'catsTab', ico: 'dashboard' },
       { p: '/owner/merchants', k: 'merchTab', ico: 'store' },
+      { p: '/owner/payouts', k: 'payoutsTab', ico: 'card' },
       { p: '/owner/compressor', k: 'compTab', ico: 'sliders' },
       { p: '/owner/banks', k: 'banksTab', ico: 'card' },
     ] },
@@ -310,6 +312,7 @@ owner.get('/owner', async (c) => {
   const orderSql = tab === 'new' || tab === 'pending' ? 'proof_at IS NULL, created_at' : 'updated_at DESC, id DESC';
   const orders = await all<Order>(`SELECT * FROM orders ${where} ORDER BY ${orderSql} LIMIT 200`, ...params);
   const lines = await linesOfAll(orders.map((o) => o.id)), twins = new Map<number, number[]>();
+  const shopNames = await merchantNames([...new Set([...lines.values()].flat().map((l) => l.merchant_id).filter((x): x is number => !!x))]);
   for (const o of orders) if (o.txn) twins.set(o.id, await sameTxn(o));
   const n = Object.fromEntries(countsRows.map((r) => [r.status, r.n - (r.status === 'new' ? waiting : 0)]));
   n.pending = waiting;
@@ -418,7 +421,7 @@ owner.get('/owner', async (c) => {
               <div class="ord-items-box">
                 <ul class="ord-items-list">${itemLines.map((l) => html`<li>
                   <span class="ord-qty">${l.qty}×</span>
-                  <span class="ord-item-title">${l.title}<small>${sizeName(v.lang, l.size)}</small></span>
+                  <span class="ord-item-title">${l.title}<small>${sizeName(v.lang, l.size)}</small>${l.merchant_id ? html`<span class="cb-seller-tag">${icon('store')}${shopNames.get(l.merchant_id) ?? '—'}${l.ready_at ? html` · ${icon('check')}${t('lineReady')}` : ''}</span>` : ''}</span>
                   <b>${money(v.lang, l.price * l.qty)}</b>
                 </li>`)}</ul>
                 ${(o.promo_discount > 0 || o.coin_discount > 0 || o.delivery_fee > 0) ? html`<div class="ord-bd">
@@ -448,6 +451,18 @@ owner.get('/owner', async (c) => {
             </div>
           </div>
 
+          ${o.refunded_at ? html`<div class="ord-note-box cb-refunded"><b>${t('refunded')}</b><span>${money(v.lang, o.refund_amount)} · ${o.refund_ref} · ${o.refund_note} · ${ago(v.lang, o.refunded_at)}</span></div>` : ''}
+          ${!o.refunded_at && (rowSt === 'confirmed' || rowSt === 'done') && can(c, 'orders.refund') ? html`<details class="cb-refund"><summary class="btn">${t('refundBtn')}</summary>
+            <form method="post" action="${u(`/owner/orders/${o.pid}/refund`)}" class="stack" data-confirm="${t('refundAsk', { n: o.id })}">
+              <p class="soft">${t(rowSt === 'done' ? 'refundNoteDone' : 'refundNoteConfirmed')}</p>
+              <div class="cms-cols-2">
+                ${field(v, { id: `rf-${o.id}-a`, name: 'amount', label: t('refundAmount'), value: String(o.total), required: true, attrs: `inputmode="numeric" maxlength="9"` })}
+                ${field(v, { id: `rf-${o.id}-r`, name: 'reference', label: t('refundRef'), required: true, attrs: 'maxlength="80" autocomplete="off"' })}
+                ${field(v, { id: `rf-${o.id}-n`, name: 'note', label: t('refundWhy'), required: true, attrs: 'maxlength="200"' })}
+                ${field(v, { id: `rf-${o.id}-c`, name: 'confirm', label: t('teamConfirm'), type: 'password', required: true, attrs: 'maxlength="200" autocomplete="current-password"' })}
+              </div>
+              <button class="btn danger">${t('refundDo')}</button>
+            </form></details>` : ''}
           <footer class="ord-card-foot">
             <div class="ord-foot-l">
               ${reachLink(v, o, itemLines, s)}
@@ -455,7 +470,7 @@ owner.get('/owner', async (c) => {
             <div class="ord-foot-r">
               ${rowSt === 'new' && o.proof_at ? html`<form method="post" action="${u(`/owner/orders/${o.pid}/check`)}"><button class="btn main">${t('checkAgain')}</button></form><form method="post" action="${u(`/owner/orders/${o.pid}/refuse`)}" data-confirm="${t('do_refuse')}: ${t('orderNo', { n: o.id })}"><input type="hidden" name="seen" value="${o.proof_at}"><button class="btn">${t('do_refuse')}</button></form>` : ''}
               ${NEXT[rowSt].map((to) => html`<form method="post" action="${u(`/owner/orders/${o.pid}`)}"${to === 'cancelled' || to === 'confirmed' ? html` data-confirm="${to === 'confirmed' ? `${t(unpaid(o) ? 'of_unpaid' : 'notProved', { bank: pInfo.name })}. ` : ''}${t(`do_${to}` as Key)}: ${t('orderNo', { n: o.id })}"` : ''}><input type="hidden" name="from" value="${rowSt}"><button class="btn ${to === 'cancelled' ? 'danger' : to === 'confirmed' ? '' : 'main'}" name="to" value="${to}">${t(`do_${to}` as Key)}</button></form>`)}
-              ${rowSt === 'done' || rowSt === 'cancelled' ? html`<form method="post" action="${u(`/owner/orders/${o.pid}/delete`)}" data-confirm="${t('del')}: ${t('orderNo', { n: o.id })}"><button class="btn ord-del-link">${icon('trash')}<span>${t('del')}</span></button></form>` : ''}
+              ${(rowSt === 'done' || rowSt === 'cancelled') && !itemLines.some((l) => l.merchant_id) && !o.refunded_at ? html`<form method="post" action="${u(`/owner/orders/${o.pid}/delete`)}" data-confirm="${t('del')}: ${t('orderNo', { n: o.id })}"><button class="btn ord-del-link">${icon('trash')}<span>${t('del')}</span></button></form>` : ''}
             </div>
           </footer>
         </li>`;
@@ -523,10 +538,33 @@ owner.get('/owner/orders/:pid/proof', async (c) => {
 /** For people who ask to have their data removed. */
 owner.post('/owner/orders/:pid/delete', async (c) => {
   const existing = await orderBy(c.req.param('pid'));
-  if (!(await run("DELETE FROM orders WHERE pid = ? AND status IN ('done','cancelled')", c.req.param('pid'))).changes) throw new HTTPException(404);
+  // Orders with merchant money or a refund on them are records: they are kept.
+  if (!(await run("DELETE FROM orders o WHERE pid = ? AND status IN ('done','cancelled') AND refunded_at = 0 AND NOT EXISTS (SELECT 1 FROM ledger g WHERE g.order_id = o.id) AND NOT EXISTS (SELECT 1 FROM order_lines l WHERE l.order_id = o.id AND l.merchant_id IS NOT NULL)", c.req.param('pid'))).changes) throw new HTTPException(404);
   await dropProof(existing?.proof ?? null);
   if (existing) await logAudit(c, 'order.delete', `order:${existing.id}`, existing.status);
   return c.redirect(view(c).u('/owner?status=done&ok=deleted'), 303);
+});
+
+owner.post('/owner/orders/:pid/refund', async (c) => {
+  const o = await orderBy(c.req.param('pid')), f = await c.req.formData(), who = me(c);
+  if (!o) throw new HTTPException(404);
+  const back = (ok: string) => c.redirect(view(c).u(`/owner?status=${o.status}&ok=${ok}`), 303);
+  limit(`confirm:${who.id}`, 8, 15 * MIN);
+  if (!(await checkPassword(str(f, 'confirm', 201), (await one<{ password: string }>('SELECT password FROM users WHERE id = ?', who.id))?.password))) return back('teamBadConfirm');
+  const amount = Math.round(Number(str(f, 'amount', 12))), reference = oneLine(str(f, 'reference', 80)), note = oneLine(str(f, 'note', 200));
+  if (o.refunded_at || (o.status !== 'confirmed' && o.status !== 'done')) return back('stale');
+  if (!Number.isFinite(amount) || amount < 1 || amount > o.total || reference.length < 4 || note.length < 3) return back('refundBad');
+  // Not delivered yet: the order is cancelled too (stock goes back). Delivered: what merchants earned on it is taken back.
+  if (o.status === 'confirmed' && (await moveOrder(o, 'confirmed', 'cancelled')) !== 'ok') return back('stale');
+  const done = await tx(async () => {
+    const claimed = (await run('UPDATE orders SET refund_amount = ?, refund_ref = ?, refund_note = ?, refunded_at = ?, refunded_by = ?, updated_at = ? WHERE id = ? AND refunded_at = 0', amount, reference, note, Date.now(), who.id, Date.now(), o.id)).changes > 0;
+    if (claimed && o.status === 'done') await reverseSales(o.id, who.id, note);
+    return claimed;
+  });
+  if (!done) return back('stale');
+  await logAudit(c, 'order.refund', `order:${o.id}`, `${amount} ETB, ref ${reference}: ${note}`);
+  void tellCustomers();
+  return c.redirect(view(c).u(`/owner?status=${o.status === 'done' ? 'done' : 'cancelled'}&ok=refundedOk`), 303);
 });
 
 owner.get('/owner/items', async (c) => {
@@ -2383,6 +2421,54 @@ owner.post('/owner/merchants/:id{\\d+}/commission', async (c) => {
   await run('UPDATE merchants SET commission_bp = ? WHERE id = ?', bp, m.id);
   await logAudit(c, 'merchant.commission', `merchant:${m.id}`, `${m.shop_name}: ${m.commission_bp / 100}% -> ${bp / 100}%`);
   return c.redirect(view(c).u('/owner/merchants?status=approved&ok=changed'), 303);
+});
+
+/* ---------- Payouts: what UNIVA owes each merchant, and marking money as sent ---------- */
+owner.get('/owner/payouts', async (c) => {
+  const v = view(c), { t, u } = v, rows = await balances(), manage = can(c, 'payouts.manage');
+  const recent = await all<{ id: number; shop_name: string; amount: number; provider: string; account_last4: string; reference: string; by_name: string | null; created_at: number }>(
+    `SELECT p.id, m.shop_name, p.amount, p.provider, p.account_last4, p.reference, u.name AS by_name, p.created_at
+     FROM payouts p JOIN merchants m ON m.id = p.merchant_id LEFT JOIN users u ON u.id = p.created_by ORDER BY p.created_at DESC LIMIT 30`);
+  const owed = rows.reduce((s, r) => s + Math.max(0, r.balance), 0), pending = rows.reduce((s, r) => s + r.pending, 0), paid = rows.reduce((s, r) => s + r.paid, 0);
+  const tile = (tone: string, k: Key, n: number) => html`<article class="cb-tile cb-${tone} cb-in"><h2 class="cb-tile-h">${t(k)}</h2><p class="cb-fig">${money(v.lang, n)}</p></article>`;
+  const body = html`<div class="wrap cb-dash">${tabs(c, '/owner/payouts')}
+    <div class="dash-page-head"><div><h1>${t('payoutsTab')}</h1><p class="soft">${t('payoutsSub')}</p></div></div>
+    <section class="cb-kpis cb-kpis-3">${tile('sky', 'payOwed', owed)}${tile('mint', 'payPending', pending)}${tile('lemon', 'payPaid', paid)}</section>
+    ${rows.length ? html`<ul class="u-list">${rows.map((r) => html`<li class="u-card">
+      <div class="u-card-top"><div class="u-id-row"><span class="u-av is-init">${initialsOf(r.shop_name)}</span><div>
+        <b class="u-name-line">${r.shop_name}</b>${r.status !== 'approved' ? html` <span class="st cancelled">${t(`ms_${r.status}` as Key)}</span>` : ''}
+        <p class="soft">${r.payout_provider ? `${providerInfo(r.payout_provider as ProviderId)?.name ?? r.payout_provider} · ${r.payout_name} · ••••${r.payout_account.slice(-4)}` : t('merchNoPayout')}${r.last_paid ? ` · ${t('payLast')} ${ago(v.lang, r.last_paid)}` : ''}</p>
+      </div></div>
+      <div class="u-stats"><span><b>${money(v.lang, r.balance)}</b> ${t('payOwedOne')}</span><span><b>${money(v.lang, r.pending)}</b> ${t('payPendingOne')}</span><span><b>${money(v.lang, r.paid)}</b> ${t('payPaidOne')}</span></div></div>
+      ${manage && r.balance > 0 ? html`<details class="cb-refund"><summary class="btn main">${t('payMark')}</summary>
+        <form method="post" action="${u(`/owner/payouts/${r.id}`)}" class="stack" data-confirm="${t('payAsk', { n: r.shop_name })}">
+          <p class="soft">${t('payHow')}</p>
+          <div class="cms-cols-2">
+            ${field(v, { id: `po-${r.id}-a`, name: 'amount', label: t('payAmount'), value: String(r.balance), required: true, attrs: 'inputmode="numeric" maxlength="9"' })}
+            ${field(v, { id: `po-${r.id}-r`, name: 'reference', label: t('payRef'), required: true, attrs: 'maxlength="80" autocomplete="off"' })}
+            ${field(v, { id: `po-${r.id}-c`, name: 'confirm', label: t('teamConfirm'), type: 'password', required: true, attrs: 'maxlength="200" autocomplete="current-password"' })}
+          </div>
+          <button class="btn main">${t('payMarkDo')}</button>
+        </form></details>` : ''}
+    </li>`)}</ul>` : html`<p class="empty">${t('payNone')}</p>`}
+    <section class="cms-card"><h2>${t('payRecent')}</h2>
+      ${recent.length ? html`<ul class="lines">${recent.map((p) => html`<li><span><b>${p.shop_name}</b> <small class="soft">${providerInfo(p.provider as ProviderId)?.name ?? p.provider} ••••${p.account_last4} · ${t('payRef')}: ${p.reference} · ${p.by_name ?? '—'} · ${ago(v.lang, p.created_at)}</small></span><b>${money(v.lang, p.amount)}</b></li>`)}</ul>` : html`<p class="soft">—</p>`}
+    </section>
+  </div>`;
+  return page(c, { title: t('payoutsTab'), path: '/owner/payouts', body });
+});
+owner.post('/owner/payouts/:id{\\d+}', async (c) => {
+  const id = Number(c.req.param('id')), f = await c.req.formData(), who = me(c);
+  const back = (ok: string) => c.redirect(view(c).u(`/owner/payouts?ok=${ok}`), 303);
+  limit(`confirm:${who.id}`, 8, 15 * MIN);
+  if (!(await checkPassword(str(f, 'confirm', 201), (await one<{ password: string }>('SELECT password FROM users WHERE id = ?', who.id))?.password))) return back('teamBadConfirm');
+  const amount = Math.round(Number(str(f, 'amount', 12))), reference = oneLine(str(f, 'reference', 80));
+  if (!Number.isFinite(amount) || amount < 1 || reference.length < 4) return back('payBad');
+  const r = await recordPayout(id, amount, reference, who.id);
+  if (r === 'gone') throw new HTTPException(404);
+  if (r !== 'ok') return back(r === 'over' ? 'payOver' : 'payNoAccount');
+  await logAudit(c, 'payout.record', `merchant:${id}`, `${amount} ETB, ref ${reference}`);
+  return back('payDone');
 });
 
 /* ---------- Team: who runs the shop, with which roles (super admins only) ---------- */

@@ -4,14 +4,15 @@ import { config } from './config.ts';
 import { cat } from './catalog.ts';
 import type { Lang } from './i18n.ts';
 import { all, one, run, tx } from './db.ts';
+import { bookSales } from './money.ts';
 import type { Why } from './telebirr.ts';
 import { byPids, itemOptions, settings, stockOf, type Card } from './shop.ts';
 
 export type Status = 'new' | 'confirmed' | 'done' | 'cancelled';
 export const CONTACTS = ['telegram', 'whatsapp'] as const;
 export type Contact = (typeof CONTACTS)[number];
-export type Order = { id: number; pid: string; ticket_code: string | null; name: string; phone: string; method: 'pickup' | 'delivery'; address: string; note: string; total: number; status: Status; held: number; hold_until: number; txn: string | null; proof: string | null; proof_at: number | null; refused: number; check_state: '' | 'waiting' | 'pending' | 'ok'; check_why: Why | ''; check_note: string; check_at: number; check_n: number; told: '' | 'telegram' | 'whatsapp' | 'email'; email: string; deliver_on: string; deliver_time: string; user_id: number | null; contact: Contact; reach: string; lang: Lang; tg_chat: number | null; tg_due: number; bank_id: number | null; provider: string; delivery_zone_id: number | null; delivery_fee: number; promo_code: string; promo_discount: number; coins_used: number; coin_discount: number; created_at: number; updated_at: number };
-export type Line = { id: number; item_id: number | null; title: string; size: string; price: number; qty: number };
+export type Order = { id: number; pid: string; ticket_code: string | null; name: string; phone: string; method: 'pickup' | 'delivery'; address: string; note: string; total: number; status: Status; held: number; hold_until: number; txn: string | null; proof: string | null; proof_at: number | null; refused: number; check_state: '' | 'waiting' | 'pending' | 'ok'; check_why: Why | ''; check_note: string; check_at: number; check_n: number; told: '' | 'telegram' | 'whatsapp' | 'email'; email: string; deliver_on: string; deliver_time: string; user_id: number | null; contact: Contact; reach: string; lang: Lang; tg_chat: number | null; tg_due: number; bank_id: number | null; provider: string; delivery_zone_id: number | null; delivery_fee: number; promo_code: string; promo_discount: number; coins_used: number; coin_discount: number; refund_amount: number; refund_ref: string; refund_note: string; refunded_at: number; refunded_by: number | null; created_at: number; updated_at: number };
+export type Line = { id: number; item_id: number | null; title: string; size: string; price: number; qty: number; merchant_id: number | null; commission_bp: number; ready_at: number };
 export type BagRow = BagLine & { item: Card; sizeName: string; left: number };
 
 /** Looks the bag up again: current price, current stock. Lines for things that are gone are dropped. */
@@ -111,7 +112,10 @@ export async function placeOrder(o: New, bag: BagLine[], seenTotal: number): Pro
     }
     const { id } = (await one<{ id: number }>('INSERT INTO orders (pid, user_id, tg_chat, tg_due, name, phone, method, address, note, contact, reach, email, lang, held, hold_until, total, bank_id, provider, delivery_zone_id, delivery_fee, promo_code, promo_discount, coins_used, coin_discount, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id',
       o.pid, o.user_id, o.tg_chat, o.tg_chat === null ? 0 : 1, o.name, o.phone, o.method, o.address, o.note, o.contact, o.reach, o.email, o.lang, 1, now + HOLD_MIN * 60_000, total, o.bank_id ?? null, o.provider ?? 'telebirr', o.method === 'delivery' ? (o.delivery_zone_id ?? null) : null, fee, o.promo_code ?? '', pDisc, o.coins_used ?? 0, cDisc, now, now))!;
-    for (const r of rows) await run('INSERT INTO order_lines (order_id, item_id, title, size, price, qty) VALUES (?,?,?,?,?,?)', id, r.item.id, r.item.title, r.sizeName, r.item.price, r.qty);
+    // A merchant's product: remember whose it is and the commission today, so later changes to the rate never touch this order.
+    const shops = [...new Set(rows.map((r) => r.item.merchant_id).filter((x): x is number => !!x))];
+    const rates = new Map((shops.length ? await all<{ id: number; commission_bp: number }>('SELECT id, commission_bp FROM merchants WHERE id = ANY(?)', shops) : []).map((m) => [m.id, m.commission_bp]));
+    for (const r of rows) await run('INSERT INTO order_lines (order_id, item_id, title, size, price, qty, merchant_id, commission_bp) VALUES (?,?,?,?,?,?,?,?)', id, r.item.id, r.item.title, r.sizeName, r.item.price, r.qty, r.item.merchant_id ?? null, r.item.merchant_id ? rates.get(r.item.merchant_id) ?? 0 : 0);
     await take(id);
     return 'ok';
   });
@@ -175,6 +179,7 @@ export async function moveOrder(o: Order, from: Status, to: Status, paid = false
       if (o.user_id) await run('UPDATE users SET verified_buyer = 1 WHERE id = ?', o.user_id);
     }
     if (to === 'cancelled' && was.held) await giveBack(o.id);
+    if (to === 'done') await bookSales(o.id, now); // delivered: merchants have earned their share
     return 'ok';
   });
 }
