@@ -6748,3 +6748,20 @@ img[data-sk].is-loaded { opacity: 1; }
 .leaflet-container { font: inherit; }
 .leaflet-tooltip { font-size: 12px; font-weight: 600; }
 :root[data-theme="dark"] .co-map, :root[data-theme="dark"] .ord-track, :root[data-theme="dark"] .cb-map { background: #1a1a1a; }
+
+/* ---- discovery: shops directory and shop pages (storefront colours) ---- */
+.shops-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 20px; margin: 8px 0 14px; }
+.shops-acts { display: flex; gap: 8px; }
+.shops-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.shop-card { display: flex; gap: 14px; padding: 16px; border-radius: 18px; border: 1px solid var(--hairline-strong); background: var(--surface); color: inherit; text-decoration: none; height: 100%; transition: border-color .15s, transform .15s; }
+.shop-card:hover { border-color: var(--ink-strong); transform: translateY(-2px); }
+.shop-av { flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--ink-strong); color: var(--on-ink-strong); font-weight: 700; }
+.shop-av.is-big { width: 72px; height: 72px; font-size: 24px; }
+.shop-txt { display: grid; gap: 4px; min-width: 0; }
+.shop-txt small, .shop-meta { color: var(--ink-muted); font-size: 13px; }
+.shop-about { font-size: 14px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.shop-hero { display: flex; gap: 18px; align-items: center; margin: 8px 0 22px; }
+.shop-hero h1 { margin: 0 0 4px; }
+.pd-seller { display: flex; align-items: center; gap: 6px; margin: 4px 0 10px; color: var(--ink-muted); font-size: 14px; }
+.pd-seller .i { width: 16px; height: 16px; }
+.pd-seller a { color: var(--ink-strong); font-weight: 600; }

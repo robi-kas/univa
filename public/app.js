@@ -3290,3 +3290,18 @@ initProgressBars();
     }
   }
 })();
+
+// "Shops near you": ask the phone where it is, then reload the list sorted by distance (the position is only in the address).
+(() => {
+  const btn = document.querySelector('[data-near-me]');
+  if (!btn || !navigator.geolocation) return;
+  const status = document.querySelector('[data-near-status]');
+  btn.addEventListener('click', () => {
+    if (status) status.textContent = btn.dataset.busy || '';
+    navigator.geolocation.getCurrentPosition((p) => {
+      const url = new URL(location.href);
+      url.searchParams.set('near', `${p.coords.latitude.toFixed(4)},${p.coords.longitude.toFixed(4)}`);
+      location.href = url.toString();
+    }, () => { if (status) status.textContent = btn.dataset.denied || ''; }, { enableHighAccuracy: false, timeout: 15000, maximumAge: 300000 });
+  });
+})();

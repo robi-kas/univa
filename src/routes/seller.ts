@@ -15,6 +15,7 @@ import { MIN, limit } from '../security.ts';
 import { anyItem, itemsOfMerchant, oneLine, sizesOf, slugOf, stockOf, str, type Item } from '../shop.ts';
 import { field, icon, localPhone, page, view } from '../views/layout.ts';
 import { portalNav, type PortalItem } from '../views/portal.ts';
+import { readPin } from '../geo.ts';
 import { itemForm, saveItem, type ItemMode } from './owner.ts';
 
 export const seller = new Hono<Env>();
@@ -160,12 +161,17 @@ seller.post('/seller/items/:pid/:act{hide|show|delete}', async (c) => {
   return c.redirect(view(c).u(`/seller/items?ok=${act === 'delete' ? 'deleted' : 'changed'}`), 303);
 });
 
-function profilePage(c: C, m: Merchant, v: Partial<Apply & { payout_provider: string; payout_name: string; payout_account: string }>, e: Record<string, string> = {}) {
+function profilePage(c: C, m: Merchant, v: Partial<Apply & { payout_provider: string; payout_name: string; payout_account: string; lat: string; lng: string; delivery_km: string }>, e: Record<string, string> = {}) {
   const vv = view(c), { t, u } = vv;
-  return page(c, { title: t('sellerProfile'), path: '/seller/profile', body: html`<div class="wrap">${nav(c, '/seller/profile', m)}
+  return page(c, { title: t('sellerProfile'), path: '/seller/profile', map: true, body: html`<div class="wrap">${nav(c, '/seller/profile', m)}
     <div class="dash-page-head"><div><h1>${t('sellerProfile')}</h1><p class="soft">${t('sellerProfileSub', { n: (m.commission_bp / 100).toString() })}</p></div></div>
     <section class="cms-card cb-seller-card"><form method="post" action="${u('/seller/profile')}" class="stack">
       ${shopFields(c, v, e)}
+      <h2>${t('sellerWhere')}</h2><p class="soft">${t('sellerWhereSub')}</p>
+      <input type="hidden" id="sp-lat" name="lat" value="${v.lat ?? ''}"><input type="hidden" id="sp-lng" name="lng" value="${v.lng ?? ''}">
+      <div class="cb-map" data-map-pick data-lat="sp-lat" data-lng="sp-lng" data-done="${t('pinDone')}" data-outside="${t('pinOutside')}" data-finding="${t('pinFinding')}" data-denied="${t('pinDenied')}" role="application" aria-label="${t('sellerWhere')}"></div>
+      <div class="co-pin-acts"><button type="button" class="btn" data-map-locate>${icon('pin')}<span>${t('pinLocate')}</span></button><span class="soft" data-map-status aria-live="polite"></span></div>
+      ${field(vv, { name: 'delivery_km', label: t('sellerRadius'), value: v.delivery_km, error: e.delivery_km, hint: t('sellerRadiusHint'), attrs: 'inputmode="numeric" maxlength="3"' })}
       <h2>${t('sellerPayout')}</h2><p class="soft">${t('sellerPayoutSub')}</p>
       <div class="cms-cols-2">
         ${field(vv, { name: 'payout_provider', label: t('sellerPayoutBank'), value: v.payout_provider, error: e.payout_provider, options: [['', '—'], ...PROVIDERS.map((p) => [p.id, p.name] as [string, string])] })}
@@ -177,22 +183,24 @@ function profilePage(c: C, m: Merchant, v: Partial<Apply & { payout_provider: st
     </form></section>
   </div>` }, Object.keys(e).length ? 400 : 200);
 }
-seller.get('/seller/profile', async (c) => { const m = await approved(c); return profilePage(c, m, { ...m, phone: localPhone(m.phone) }); });
+seller.get('/seller/profile', async (c) => { const m = await approved(c); return profilePage(c, m, { ...m, phone: localPhone(m.phone), lat: m.lat == null ? '' : String(m.lat), lng: m.lng == null ? '' : String(m.lng), delivery_km: String(m.delivery_km) }); });
 seller.post('/seller/profile', async (c) => {
   const m = await approved(c), f = await c.req.formData(), { v, e } = readApply(f), who = me(c);
   const pay = { payout_provider: str(f, 'payout_provider', 20), payout_name: oneLine(str(f, 'payout_name', 60)), payout_account: str(f, 'payout_account', 30).replace(/[\s-]/g, '') };
   if (pay.payout_provider && !providerInfo(pay.payout_provider as ProviderId)) e.payout_provider = 'errPayoutBank';
   if (pay.payout_provider && pay.payout_name.length < 2) e.payout_name = 'errPayName';
   if (pay.payout_provider && !/^[0-9A-Za-z+]{4,30}$/.test(pay.payout_account)) e.payout_account = 'errPayoutAccount';
+  const pin = readPin(str(f, 'lat', 14), str(f, 'lng', 14)), radius = Math.round(Number(str(f, 'delivery_km', 4) || '10'));
+  if (!Number.isFinite(radius) || radius < 1 || radius > 100) e.delivery_km = 'errRadius';
   // Where the money goes is the one thing a thief would change: it needs the password again.
   const payChanged = pay.payout_provider !== m.payout_provider || pay.payout_name !== m.payout_name || pay.payout_account !== m.payout_account;
   if (payChanged) {
     limit(`confirm:${who.id}`, 8, 15 * MIN);
     if (!(await checkPassword(str(f, 'confirm', 201), (await one<{ password: string }>('SELECT password FROM users WHERE id = ?', who.id))?.password))) e.confirm = 'errCurrent';
   }
-  if (Object.keys(e).length) return profilePage(c, m, { ...v, ...pay }, e);
-  await run('UPDATE merchants SET shop_name = ?, phone = ?, city = ?, address = ?, about = ?, payout_provider = ?, payout_name = ?, payout_account = ? WHERE id = ?',
-    v.shop_name, phoneNumber(v.phone)!, v.city, v.address, v.about, pay.payout_provider, pay.payout_name, pay.payout_account, m.id);
+  if (Object.keys(e).length) return profilePage(c, m, { ...v, ...pay, lat: str(f, 'lat', 14), lng: str(f, 'lng', 14), delivery_km: str(f, 'delivery_km', 4) }, e);
+  await run('UPDATE merchants SET shop_name = ?, phone = ?, city = ?, address = ?, about = ?, payout_provider = ?, payout_name = ?, payout_account = ?, lat = ?, lng = ?, delivery_km = ? WHERE id = ?',
+    v.shop_name, phoneNumber(v.phone)!, v.city, v.address, v.about, pay.payout_provider, pay.payout_name, pay.payout_account, pin?.lat ?? null, pin?.lng ?? null, radius, m.id);
   await logAudit(c, payChanged ? 'seller.payout' : 'seller.profile', `merchant:${m.id}`, payChanged ? `${pay.payout_provider} ••••${pay.payout_account.slice(-4)}` : v.shop_name);
   return c.redirect(view(c).u('/seller/profile?ok=changed'), 303);
 });

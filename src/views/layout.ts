@@ -163,7 +163,7 @@ export async function page(c: C, p: Page, status: 200 | 400 | 401 | 403 | 404 | 
   const note = c.req.query('ok');
   const okKey = note ? `ok_${note}` : '';
   const curLang = LANG_OPTIONS.find((x) => x.code === lang) ?? LANG_OPTIONS[0]!;
-  const navLinks = ([['/shop', 'shop'], ['/#categories', 'categories'], ['/about', 'about']] as const);
+  const navLinks = ([['/shop', 'shop'], ['/shops', 'shopsNav'], ['/#categories', 'categories'], ['/about', 'about']] as const);
   const theme = getCookie(c, 'theme') === 'dark' ? 'dark' : 'light';
   const isDark = theme === 'dark';
   const hasConsent = !!getCookie(c, 'consent');
@@ -277,6 +277,7 @@ ${(() => {
       <div class="gm-list" data-glass-list>
         <a class="gm-item" role="menuitem" href="${u('/shop')}" ${p.path === '/shop' || p.path.startsWith('/shop/') ? 'aria-current=page' : ''}>${icon('search')}<span>${t('shop')}</span></a>
         <a class="gm-item" role="menuitem" href="${u('/')}#categories">${icon('store')}<span>${t('categories')}</span></a>
+        <a class="gm-item" role="menuitem" href="${u('/shops')}" ${p.path === '/shops' || p.path.startsWith('/shops/') ? 'aria-current=page' : ''}>${icon('pin')}<span>${t('shopsNav')}</span></a>
         <a class="gm-item" role="menuitem" href="${u('/about')}" ${p.path === '/about' ? 'aria-current=page' : ''}>${icon('info')}<span>${t('about')}</span></a>
         <div class="gm-sep" role="separator"></div>
         <a class="gm-item" role="menuitem" href="${u('/ordering')}" ${p.path === '/ordering' ? 'aria-current=page' : ''}>${icon('box')}<span>${t('howTo')}</span></a>

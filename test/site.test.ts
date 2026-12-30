@@ -471,6 +471,47 @@ test('maps: checkout pins, live rider location from Telegram, tracking only whil
   const r = await get('/map/hawassa.pmtiles', { headers: { range: 'bytes=0-15' } });
   assert.ok(r.status === 206 || r.status === 404, String(r.status));
 });
+test('discovery: shops near you, shop pages, sold by — only approved shops with products on show', async () => {
+  const biz = await staff('0911600701', ['business']), prod = await staff('0911600702', ['product']);
+  const mk = async (phone: string, name: string, lat: string, lng: string, km = '5') => {
+    const ck = await customer(phone);
+    await apply(ck, { shop_name: name, phone });
+    const m = await row(`SELECT m.id, m.slug FROM merchants m JOIN users u ON u.id = m.user_id WHERE u.phone = '+251${phone.slice(1)}'`);
+    await post(`/owner/merchants/${m.id}/approve`, { cookie: biz });
+    await post('/seller/profile', { cookie: ck, body: { shop_name: name, phone, city: 'Hawassa', address: 'Somewhere 12', about: `${name} about`, lat, lng, delivery_km: km, payout_provider: '' } });
+    await sellerAdd(ck, { title: `${name} item` });
+    const it = await row('SELECT pid FROM items WHERE title = ?', `${name} item`);
+    await post(`/owner/items/${it.pid}/review`, { cookie: prod, body: { decision: 'approve' } });
+    return { ck, id: m.id as number, slug: m.slug as string, pid: it.pid as string };
+  };
+  const near = await mk('0911600711', 'Piassa Corner', '7.0510', '38.4800'), far = await mk('0911600712', 'Shashe Goods', '7.2000', '38.5900', '3');
+  const pending = await customer('0911600713'); await apply(pending, { shop_name: 'Not Yet Shop', phone: '0911600713' });
+  // Radius and pin are checked.
+  assert.equal((await post('/seller/profile', { cookie: near.ck, body: { shop_name: 'Piassa Corner', phone: '0911600711', city: 'Hawassa', address: 'Somewhere 12', delivery_km: '500' } })).status, 400);
+  assert.deepEqual([(await by2(near.id)).lat, (await by2(near.id)).delivery_km], [7.051, 5]);
+  // The directory: only approved shops with products on show.
+  const list = (await get('/shops')).text;
+  assert.ok(list.includes('Piassa Corner') && list.includes('Shashe Goods') && !list.includes('Not Yet Shop'));
+  // Near me: closest first, and only shops whose radius reaches you say so.
+  const sorted = (await get('/shops?near=7.0500,38.4810')).text;
+  assert.ok(sorted.indexOf('Piassa Corner') < sorted.indexOf('Shashe Goods'), 'closest first');
+  const card = sorted.slice(sorted.indexOf('Piassa Corner'), sorted.indexOf('Shashe Goods'));
+  assert.match(card, /Delivers to you/); assert.match(sorted.slice(sorted.indexOf('Shashe Goods')), /km/);
+  assert.ok(!sorted.slice(sorted.indexOf('Shashe Goods')).split('</li>')[0]!.includes('Delivers to you'), 'out of its 3 km radius');
+  for (const junk of ['abc', '91,500', '7.05', "7.05,38.48'--"]) assert.equal((await get(`/shops?near=${encodeURIComponent(junk)}`)).status, 200, junk);
+  // Shop pages and "Sold by".
+  const shopPage = (await get(`/shops/${near.slug}`)).text;
+  assert.ok(shopPage.includes('Piassa Corner item'));
+  assert.equal((await get('/shops/no-such-shop')).status, 404);
+  const pslug = (await row("SELECT m.slug FROM merchants m WHERE shop_name = 'Not Yet Shop'")).slug;
+  assert.equal((await get(`/shops/${pslug}`)).status, 404, 'not approved: no page');
+  const itemUrl = (await get(`/item/x-${near.pid}`)).loc; assert.match((await get(itemUrl)).text, new RegExp(`Sold by <a href="/shops/${near.slug}">Piassa Corner</a>`));
+  assert.ok((await get('/sitemap.xml')).text.includes(`/shops/${near.slug}`));
+  // Suspended: gone from the directory and its page.
+  await post(`/owner/merchants/${far.id}/suspend`, { cookie: biz, body: { note: 'Paused for checks' } });
+  assert.ok(!(await get('/shops')).text.includes('Shashe Goods'));
+  assert.equal((await get(`/shops/${far.slug}`)).status, 404);
+});
 let itemsStaff = '';
 /** Adds a product with its own product manager, so busy tests do not use up the main account's 120 admin actions a minute. */
 const add2 = async () => add({ s0: '9' }, itemsStaff ||= await staff('0911777003', ['product']));

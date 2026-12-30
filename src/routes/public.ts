@@ -19,7 +19,7 @@ import { HOLD_MIN, addProof, canFix, ensureTicketCode, fillBag, fixTxn, holdAgai
 import { itemOgImage } from '../og.ts';
 import { BadPhoto, dropProof, photosOf, storeProof } from '../photos.ts';
 import { HOUR, MIN, clientIp, limit, localPath } from '../security.ts';
-import { anyItem, byPids, categoryCounts, categoryPhotos, clean, itemOptions, oneLine, publicItems, readFilters, search, settings, similar, sizesOf, slugOf, stockOf, str, type Item } from '../shop.ts';
+import { anyItem, byPids, itemsOfMerchant, categoryCounts, categoryPhotos, clean, itemOptions, oneLine, publicItems, readFilters, search, settings, similar, sizesOf, slugOf, stockOf, str, type Item } from '../shop.ts';
 import { checkPayments } from '../verify.ts';
 import { steps, tgKey } from './account.ts';
 import { HELP, HELP_KEYS } from '../views/help.ts';
@@ -27,7 +27,8 @@ import { crumbs, crumbsLd, eyebrow, field, glass, heroImg, heroSmall, icon, loca
 import { filterQuery, grid, listing, searchBar } from '../views/shop.ts';
 import { can } from '../roles.ts';
 import { activeVehicles, vehicleName } from '../riders.ts';
-import { FRESH_MS, readPin } from '../geo.ts';
+import { FRESH_MS, km, readPin } from '../geo.ts';
+import { publicShops, rankShops, shopBySlug } from '../merchants.ts';
 
 export const pub = new Hono<Env>();
 
@@ -202,6 +203,35 @@ pub.get('/shop', (c) => {
 });
 pub.get('/shop/:cat', (c) => shopPage(c, c.req.param('cat')));
 
+/* ---------- Discovery: shops on UNIVA, ranked near the visitor when they share where they are ---------- */
+pub.get('/shops', async (c) => {
+  const v = view(c), { t, u } = v, near = (c.req.query('near') ?? '').split(','), at = near.length === 2 ? readPin(near[0]!, near[1]!) : null;
+  const shops = rankShops(await publicShops(), at, km);
+  const trail = [{ name: t('home'), path: '/' }, { name: t('shopsNav') }];
+  return page(c, { title: t('shopsTitle'), desc: t('shopsDesc'), path: '/shops', index: !at, body: html`<div class="wrap page-top">${crumbs(v, trail)}
+    <div class="shops-head"><div><h1>${t('shopsTitle')}</h1><p class="soft">${t(at ? 'shopsNearSub' : 'shopsSub')}</p></div>
+      <div class="shops-acts">${at ? html`<a class="btn" href="${u('/shops')}">${t('shopsAll')}</a>` : ''}<button type="button" class="btn main" data-near-me data-busy="${t('pinFinding')}" data-denied="${t('pinDenied')}">${icon('pin')}<span>${t('shopsNearMe')}</span></button></div></div>
+    <p class="hint" data-near-status aria-live="polite"></p>
+    ${shops.length ? html`<ul class="shops-grid">${shops.map((m) => html`<li><a class="shop-card" href="${u(`/shops/${m.slug}`)}">
+      <span class="shop-av" aria-hidden="true">${m.shop_name.trim().split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 2).toUpperCase()}</span>
+      <span class="shop-txt"><b>${m.shop_name}</b><small>${m.city}${m.dist !== null ? ` · ${m.dist < 1 ? `${Math.round(m.dist * 1000)} m` : `${m.dist.toFixed(1)} km`}` : ''}</small>
+        ${m.about ? html`<span class="shop-about">${m.about}</span>` : ''}
+        <span class="shop-meta">${t(m.live_n === 1 ? 'shopsProduct1' : 'shopsProducts', { n: m.live_n })}${m.reaches ? html` · <b>${t('shopsReaches')}</b>` : ''}</span></span>
+    </a></li>`)}</ul>` : html`<p class="empty">${t('shopsNone')}</p>`}
+  </div>` });
+});
+pub.get('/shops/:slug', async (c) => {
+  const m = await shopBySlug(c.req.param('slug'));
+  if (!m) throw new HTTPException(404);
+  const v = view(c), { t } = v, items = (await itemsOfMerchant(m.id)).filter((i) => !i.hidden && !i.review);
+  const trail = [{ name: t('home'), path: '/' }, { name: t('shopsNav'), path: '/shops' }, { name: m.shop_name }];
+  return page(c, { title: m.shop_name, desc: m.about || t('shopsDesc'), path: `/shops/${m.slug}`, index: items.length > 0, body: html`<div class="wrap page-top">${crumbs(v, trail)}
+    <div class="shop-hero"><span class="shop-av is-big" aria-hidden="true">${m.shop_name.trim().split(/\s+/).map((w) => w[0] ?? '').join('').slice(0, 2).toUpperCase()}</span>
+      <div><h1>${m.shop_name}</h1><p class="soft">${m.city} · ${t(items.length === 1 ? 'shopsProduct1' : 'shopsProducts', { n: items.length })} · ${t('shopsDeliveredBy')}</p>${m.about ? html`<p>${m.about}</p>` : ''}</div></div>
+    ${items.length ? grid(v, items, c.get('saved'), 4, true, true, c.get('bag')) : html`<p class="empty">${t('shopsEmpty')}</p>`}
+  </div>` });
+});
+
 // Fast multi-layer live search endpoint for GlassSearch (returns JSON, no HTML/PII).
 pub.get('/search/live', async (c) => {
   const v = view(c), q = c.req.query('q')?.trim().slice(0, 80) ?? '', category = cat(c.req.query('category') ?? '')?.slug;
@@ -290,6 +320,8 @@ function reviewActions(v: V, r: { id: number; rating: number; comment: string },
 }
 
 async function itemPage(c: C, i: Item) {
+  // A merchant's product names its shop (only while the merchant is approved).
+  const seller = i.merchant_id ? await one<{ slug: string; shop_name: string }>("SELECT slug, shop_name FROM merchants WHERE id = ? AND status = 'approved'", i.merchant_id) : undefined;
   const v = view(c), { t, u } = v, k = cat(i.category)!, photos = await photosOf(i.id), stock = await stockOf(i.id), shop = await settings(), path = `/item/${slugOf(i)}`;
   const sizes = itemOptions(i.category, stock).map((name, n) => ({ name, n, left: stock[name] ?? 0 })).filter((s) => s.name in stock), open = sizes.filter((s) => s.left > 0);
   const optTitle = i.option_label || pick(v.lang, k.optionLabel);
@@ -376,6 +408,7 @@ async function itemPage(c: C, i: Item) {
     <form method="post" action="${u(`/saved/${i.pid}`)}" data-save><button class="save-inline ${on ? 'is-saved' : ''}" aria-label="${t(on ? 'unsaveX' : 'saveX', { x: i.title })}" aria-pressed="${on ? 'true' : 'false'}">${icon('heart')}</button></form>
   </div>
   <h1>${i.title}</h1>
+  ${seller ? html`<p class="pd-seller">${icon('store')}<span>${t('soldBy')} <a href="${u(`/shops/${seller.slug}`)}">${seller.shop_name}</a></span></p>` : ''}
   <div class="pd-price-row">
     <p class="price">${money(v.lang, i.price)}</p>
     <span class="pd-chip">${pick(v.lang, CONDITIONS[i.condition]!)}</span>
@@ -1220,7 +1253,7 @@ files.get('/robots.txt', (c) => {
 });
 files.get('/sitemap.xml', async (c) => {
   limit(`sitemap:${clientIp(c)}`, 20, MIN);
-  const n = await categoryCounts(), items = await publicItems();
+  const n = await categoryCounts(), items = await publicItems(), shops = await publicShops();
   const photos = items.length ? await all<{ item_id: number; id: string }>('SELECT DISTINCT ON (item_id) item_id, id FROM photos WHERE item_id = ANY(?) ORDER BY item_id, pos', items.map((i) => i.id)) : [];
   const photoByItem = new Map(photos.map((p) => [p.item_id, p.id]));
   type Entry = { p: string; m?: number; freq: string; pri: string; img?: string; imgTitle?: string };
@@ -1229,6 +1262,7 @@ files.get('/sitemap.xml', async (c) => {
     ...(Object.keys(n).length ? [{ p: '/shop', freq: 'daily', pri: '0.9' }] : []),
     ...CATEGORIES.filter((k) => n[k.slug]).map((k) => ({ p: `/shop/${k.slug}`, freq: 'daily', pri: '0.8' })),
     ...items.map((i) => ({ p: `/item/${slugOf(i)}`, m: i.updated_at, freq: 'weekly', pri: '0.7', img: photoByItem.get(i.id), imgTitle: i.title })),
+    ...(shops.length ? [{ p: '/shops', freq: 'daily', pri: '0.8' }, ...shops.map((m) => ({ p: `/shops/${m.slug}`, m: m.fresh_at, freq: 'weekly', pri: '0.6' }))] : []),
     ...HELP_KEYS.map((k) => ({ p: `/${k}`, freq: 'monthly', pri: '0.5' })),
   ];
   const en = (p: string) => escXml(config.origin + p);
