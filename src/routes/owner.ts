@@ -25,7 +25,7 @@ import { eyebrow, field, icon, localPhone, page, uploadZone, verifiedBadge, view
 import { HELP } from '../views/help.ts';
 import { STAFF_ROLES, can, canOpen, guard, isStaffRole, type Perm, type StaffRole } from '../roles.ts';
 import { MERCHANT_STATUSES, merchantById, merchantNames, setMerchantStatus, type Merchant, type MerchantStatus } from '../merchants.ts';
-import { balances, recordPayout, reverseSales } from '../money.ts';
+import { balances, recordPayout, recordRiderPayout, reverseSales, riderBalances } from '../money.ts';
 import { DEFAULT_SHARE_BP, activeVehicles, allVehicles, assignRider, riderBoard, riderById, suggestRider, tellRider, unassignRider, vehicleName } from '../riders.ts';
 
 /** Everything the shop does. Staff accounts are made on the command line only: signing up on the site never gives access here. */
@@ -2430,7 +2430,7 @@ owner.post('/owner/merchants/:id{\\d+}/commission', async (c) => {
 
 /* ---------- Payouts: what UNIVA owes each merchant, and marking money as sent ---------- */
 owner.get('/owner/payouts', async (c) => {
-  const v = view(c), { t, u } = v, rows = await balances(), manage = can(c, 'payouts.manage');
+  const v = view(c), { t, u } = v, rows = await balances(), riders = await riderBalances(), manage = can(c, 'payouts.manage');
   const recent = await all<{ id: number; shop_name: string; amount: number; provider: string; account_last4: string; reference: string; by_name: string | null; created_at: number }>(
     `SELECT p.id, m.shop_name, p.amount, p.provider, p.account_last4, p.reference, u.name AS by_name, p.created_at
      FROM payouts p JOIN merchants m ON m.id = p.merchant_id LEFT JOIN users u ON u.id = p.created_by ORDER BY p.created_at DESC LIMIT 30`);
@@ -2456,11 +2456,39 @@ owner.get('/owner/payouts', async (c) => {
           <button class="btn main">${t('payMarkDo')}</button>
         </form></details>` : ''}
     </li>`)}</ul>` : html`<p class="empty">${t('payNone')}</p>`}
+    <section class="cms-card" id="riders"><h2>${t('payRiders')}</h2><p class="soft">${t('payRidersSub')}</p>
+      ${riders.length ? html`<ul class="u-list">${riders.map((r) => html`<li class="u-card">
+        <div class="u-card-top"><div class="u-id-row"><span class="u-av is-init">${initialsOf(r.name)}</span><div>
+          <b class="u-name-line">${r.name}</b>
+          <p class="soft">telebirr · ${localPhone(r.phone)} · ${t('rdTgItems', { n: r.deliveries })}${r.last_paid ? ` · ${t('payLast')} ${ago(v.lang, r.last_paid)}` : ''}</p>
+        </div></div>
+        <div class="u-stats"><span><b>${money(v.lang, r.balance)}</b> ${t('payOwedOne')}</span><span><b>${money(v.lang, r.paid)}</b> ${t('payPaidOne')}</span></div></div>
+        ${manage && r.balance > 0 ? html`<details class="cb-refund"><summary class="btn main">${t('payMark')}</summary>
+          <form method="post" action="${u(`/owner/payouts/riders/${r.id}`)}" class="stack" data-confirm="${t('payAsk', { n: r.name })}"><div class="cms-cols-2">
+            ${field(v, { id: `rpo-${r.id}-a`, name: 'amount', label: t('payAmount'), value: String(r.balance), required: true, attrs: 'inputmode="numeric" maxlength="9"' })}
+            ${field(v, { id: `rpo-${r.id}-r`, name: 'reference', label: t('payRef'), required: true, attrs: 'maxlength="80" autocomplete="off"' })}
+            ${field(v, { id: `rpo-${r.id}-c`, name: 'confirm', label: t('teamConfirm'), type: 'password', required: true, attrs: 'maxlength="200" autocomplete="current-password"' })}
+          </div><button class="btn main">${t('payMarkDo')}</button></form></details>` : ''}
+      </li>`)}</ul>` : html`<p class="soft">—</p>`}
+    </section>
     <section class="cms-card"><h2>${t('payRecent')}</h2>
       ${recent.length ? html`<ul class="lines">${recent.map((p) => html`<li><span><b>${p.shop_name}</b> <small class="soft">${providerInfo(p.provider as ProviderId)?.name ?? p.provider} ••••${p.account_last4} · ${t('payRef')}: ${p.reference} · ${p.by_name ?? '—'} · ${ago(v.lang, p.created_at)}</small></span><b>${money(v.lang, p.amount)}</b></li>`)}</ul>` : html`<p class="soft">—</p>`}
     </section>
   </div>`;
   return page(c, { title: t('payoutsTab'), path: '/owner/payouts', body });
+});
+owner.post('/owner/payouts/riders/:id{\\d+}', async (c) => {
+  const id = Number(c.req.param('id')), f = await c.req.formData(), who = me(c);
+  const back = (ok: string) => c.redirect(view(c).u(`/owner/payouts?ok=${ok}#riders`), 303);
+  limit(`confirm:${who.id}`, 8, 15 * MIN);
+  if (!(await checkPassword(str(f, 'confirm', 201), (await one<{ password: string }>('SELECT password FROM users WHERE id = ?', who.id))?.password))) return back('teamBadConfirm');
+  const amount = Math.round(Number(str(f, 'amount', 12))), reference = oneLine(str(f, 'reference', 80));
+  if (!Number.isFinite(amount) || amount < 1 || reference.length < 4) return back('payBad');
+  const r = await recordRiderPayout(id, amount, reference, who.id);
+  if (r === 'gone') throw new HTTPException(404);
+  if (r === 'over') return back('payOver');
+  await logAudit(c, 'payout.rider', `rider:${id}`, `${amount} ETB, ref ${reference}`);
+  return back('payDone');
 });
 owner.post('/owner/payouts/:id{\\d+}', async (c) => {
   const id = Number(c.req.param('id')), f = await c.req.formData(), who = me(c);

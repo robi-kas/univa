@@ -97,6 +97,7 @@ const RULES: Rule[] = [
   R('POST', `/owner/merchants/${ID}/(approve|reject|suspend|reinstate|commission)`, ['merchants.manage']),
   R('GET', '/owner/payouts', ['payouts.view']),
   R('POST', `/owner/payouts/${ID}`, ['payouts.manage']),
+  R('POST', `/owner/payouts/riders/${ID}`, ['payouts.manage']),
   R('GET', '/owner/dispatch', ['delivery.view']),
   R('POST', `/owner/dispatch/${PID}/(assign|unassign)`, ['delivery.edit']),
   R('GET', '/owner/riders', ['delivery.view']),

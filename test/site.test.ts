@@ -385,6 +385,35 @@ test('delivery vehicles: the delivery team sets them, customers pick one at chec
   const board = (await get('/owner/dispatch', { cookie: dm })).text, card = board.slice(board.indexOf(`Order ${oa.id} `));
   assert.match(card.slice(0, card.indexOf('</li>')), /selected>Car Rider[^<]*suggested/);
 });
+test('rider pay: earned on delivery, paid by finance, never more than owed, and a refund does not take it back', async () => {
+  const dm = await staff('0911600501', ['delivery']), fin = await staff('0911600502', ['finance']);
+  const car = await row("SELECT * FROM delivery_vehicles WHERE key = 'car'");
+  await post(`/owner/riders/vehicles/${car.id}`, { cookie: dm, body: { name_en: 'Car', name_am: 'መኪና', fee: '50', pos: '3', active: '1' } });
+  await post('/owner/riders/add', { cookie: dm, body: { name: 'Pay Rider', phone: '0911600511', password: 'rider-pass-0511', vehicle: String(car.id), confirm: PW } });
+  const rid = (await row("SELECT r.id FROM riders r JOIN users u ON u.id = r.user_id WHERE u.phone = '+251911600511'")).id as number;
+  const rc = sid(await post('/sign-in', { body: { id: '0911600511', password: 'rider-pass-0511' } }));
+  const i = await add2(), key = await paying(i.pid, 1, { vehicle_id: String(car.id) });
+  await move(key, 'new', 'confirmed'); await post(`/owner/dispatch/${key}/assign`, { cookie: dm, body: { rider: String(rid) } });
+  const bal = async () => (await row('SELECT COALESCE(SUM(amount), 0)::int AS n FROM rider_ledger WHERE rider_id = ?', rid)).n;
+  await post(`/rider/${key}/picked`, { cookie: rc });
+  assert.equal(await bal(), 0, 'nothing before delivery');
+  await post(`/rider/${key}/delivered`, { cookie: rc });
+  assert.equal(await bal(), 40, '80% of the 50 birr vehicle fee');
+  await assert.rejects(run('UPDATE rider_ledger SET amount = 999 WHERE rider_id = ?', rid), /never changed/);
+  assert.match((await get('/rider/history', { cookie: rc })).text, /ETB 40/);
+  // Paying: finance only, with the password, never more than owed, two at once cannot both pass.
+  const pay = (amount: string, cookie = fin, confirm = PW) => post(`/owner/payouts/riders/${rid}`, { cookie, body: { amount, reference: 'TB-RIDER-1', confirm } });
+  assert.equal((await pay('10', dm)).status, 404);
+  assert.equal((await pay('10', fin, 'wrong-password')).loc, '/owner/payouts?ok=teamBadConfirm#riders');
+  assert.equal((await pay('41')).loc, '/owner/payouts?ok=payOver#riders');
+  const both = await Promise.all([pay('30'), pay('30')]);
+  assert.deepEqual(both.map((r) => r.loc).sort(), ['/owner/payouts?ok=payDone#riders', '/owner/payouts?ok=payOver#riders']);
+  assert.equal(await bal(), 10);
+  // A refund after delivery is about the product: the rider keeps what they earned.
+  await post(`/owner/orders/${key}/refund`, { cookie: fin, body: { amount: '950', reference: 'RF-RIDER', note: 'Damaged', confirm: PW } });
+  assert.equal(await bal(), 10);
+  assert.match((await get('/owner/payouts', { cookie: fin })).text, /Pay Rider/);
+});
 let itemsStaff = '';
 /** Adds a product with its own product manager, so busy tests do not use up the main account's 120 admin actions a minute. */
 const add2 = async () => add({ s0: '9' }, itemsStaff ||= await staff('0911777003', ['product']));

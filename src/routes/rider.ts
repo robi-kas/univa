@@ -10,6 +10,7 @@ import { ago, money, sizeName, type Key } from '../i18n.ts';
 import { tellCustomers } from '../notify.ts';
 import { linesOfAll, moveOrder, orderBy, type Order } from '../orders.ts';
 import { riderOf, type Rider } from '../riders.ts';
+import { riderBalanceOf } from '../money.ts';
 import { MIN, limit } from '../security.ts';
 import { icon, localPhone, page, view } from '../views/layout.ts';
 import { portalNav } from '../views/portal.ts';
@@ -61,9 +62,16 @@ rider.get('/rider', async (c) => {
 rider.get('/rider/history', async (c) => {
   const r = await self(c), v = view(c), { t } = v;
   const done = await all<Order>("SELECT * FROM orders WHERE rider_id = ? AND status = 'done' ORDER BY delivered_at DESC LIMIT 100", r.id);
-  const total = done.reduce((s, o) => s + earned(o), 0);
-  return page(c, { title: t('rdHistory'), path: '/rider/history', body: html`<div class="wrap">${nav(c, '/rider/history')}
+  const total = done.reduce((s, o) => s + earned(o), 0), balance = await riderBalanceOf(r.id);
+  const paid = await all<{ amount: number; reference: string; created_at: number }>('SELECT amount, reference, created_at FROM rider_payouts WHERE rider_id = ? ORDER BY created_at DESC LIMIT 50', r.id);
+  return page(c, { title: t('rdHistory'), path: '/rider/history', body: html`<div class="wrap cb-dash">${nav(c, '/rider/history')}
     <div class="dash-page-head"><div><h1>${t('rdHistory')}</h1><p class="soft">${t('rdHistorySub', { n: (r.share_bp / 100).toString() })}</p></div></div>
+    <section class="cb-kpis cb-kpis-3">
+      <article class="cb-tile cb-sky cb-in"><h2 class="cb-tile-h">${t('payOwedOne')}</h2><p class="cb-fig">${money(v.lang, balance)}</p></article>
+      <article class="cb-tile cb-mint cb-in"><h2 class="cb-tile-h">${t('payPaidOne')}</h2><p class="cb-fig">${money(v.lang, paid.reduce((s2, p) => s2 + p.amount, 0))}</p></article>
+      <article class="cb-tile cb-lemon cb-in"><h2 class="cb-tile-h">${t('rdHistory')}</h2><p class="cb-fig">${done.length}</p></article>
+    </section>
+    ${paid.length ? html`<section class="cms-card"><h2>${t('ledPayout')}</h2><ul class="lines">${paid.map((p) => html`<li><span>${p.reference} <small class="soft">${ago(v.lang, p.created_at)}</small></span><b>${money(v.lang, p.amount)}</b></li>`)}</ul></section>` : ''}
     <section class="cms-card"><div class="section-heading"><h2>${t('rdEarnedAll')}</h2><b>${money(v.lang, total)}</b></div>
       ${done.length ? html`<ul class="lines">${done.map((o) => html`<li><span>${t('orderNo', { n: o.id })} <small class="soft">${ago(v.lang, o.delivered_at || o.updated_at)}</small></span><b>${money(v.lang, earned(o))}</b></li>`)}</ul>` : html`<p class="soft">${t('rdNoneDone')}</p>`}
     </section>

@@ -4,7 +4,7 @@ import { config } from './config.ts';
 import { cat } from './catalog.ts';
 import type { Lang } from './i18n.ts';
 import { all, one, run, tx } from './db.ts';
-import { bookSales } from './money.ts';
+import { bookDelivery, bookSales } from './money.ts';
 import type { Why } from './telebirr.ts';
 import { byPids, itemOptions, settings, stockOf, type Card } from './shop.ts';
 
@@ -183,6 +183,7 @@ export async function moveOrder(o: Order, from: Status, to: Status, paid = false
     if (to === 'done') {
       await run('UPDATE orders SET delivered_at = ? WHERE id = ? AND delivered_at = 0', now, o.id);
       await bookSales(o.id, now); // delivered: merchants have earned their share
+      await bookDelivery(o.id, now); // and the rider theirs of the delivery fee
     }
     return 'ok';
   });

@@ -245,6 +245,7 @@ const S = {
   vehNameEn: ['Name (English)', 'ስም (እንግሊዝኛ)'], vehNameAm: ['Name (Amharic)', 'ስም (አማርኛ)'], vehFee: ['Extra fee (ETB)', 'ተጨማሪ ክፍያ (ብር)'], vehPos: ['Order', 'ቅደም ተከተል'], vehShown: ['Shown at checkout', 'በክፍያ ጊዜ ይታያል'], vehAdd: ['Add a vehicle', 'ተሽከርካሪ ጨምር'],
   vehPick: ['Delivery by', 'የማድረሻ ዘዴ'], vehNoExtra: ['no extra fee', 'ተጨማሪ ክፍያ የለም'],
   ok_vehBad: ['Enter a name of at least 2 characters and a fee from 0 to 100,000.', 'ቢያንስ 2 ፊደላት ያለው ስምና ከ0 እስከ 100,000 ያለ ክፍያ ያስገቡ።'], ok_vehLast: ['At least one vehicle must stay on.', 'ቢያንስ አንድ ተሽከርካሪ መብራት አለበት።'], ok_vehNone: ['Turn on a delivery vehicle first.', 'መጀመሪያ የማድረሻ ተሽከርካሪ ያብሩ።'],
+  payRiders: ['Riders', 'አሽከርካሪዎች'], payRidersSub: ['Riders earn their share of the delivery fee when an order is delivered. Pay them by telebirr to the number shown, then record it.', 'አሽከርካሪዎች ትዕዛዝ ሲደርስ የማድረሻ ክፍያ ድርሻቸውን ያገኛሉ። ወደሚታየው ቁጥር በቴሌብር ከፍለው ይመዝግቡ።'],
   adsHead: ['Popup & inline ads', 'ፖፕ-አፕና ውስጣዊ ማስታወቂያዎች'], adsNote: ['Run internal site promotions or external sponsor ads with targeting, frequency caps and CTR stats.', 'የውስጥና የውጭ ማስታወቂያዎችን ከዒላማና ከቆጣሪ ጋር ያስተዳድሩ።'],
   adsAdd: ['Create ad', 'ማስታወቂያ ጨምር'], adSponsored: ['Sponsored', 'ስፖንሰር የተደረገ'], adClose: ['Close ad', 'ማስታወቂያ ዝጋ'],
   usersHead: ['Users & customers', 'ተጠቃሚዎችና ደንበኞች'], usersNote: ['Search accounts, inspect onboarding segments, adjust coins or suspend access.', 'መለያዎችን ይፈልጉ፣ ኮይን ያስተካክሉ ወይም መለያ ያግዱ።'],
