@@ -40,7 +40,18 @@ async function staff(phone: string, roles: string[] = ['super']) {
 const photo = () => sharp({ create: { width: 300, height: 200, channels: 3, background: '#a33' } }).withExif({ IFD0: { Copyright: 'SECRETMARK' }, IFD3: { GPSLatitude: '9/1 1/1 0/1' } }).jpeg().toBuffer();
 const blob = async () => new Blob([new Uint8Array(await photo())]);
 const draft = { category: 'shoes', title: 'Blue canvas shoes', description: 'Worn twice.', price: '900', condition: 'used', s0: '2', s3: '1' };
-async function add(over: Record<string, string> = {}, cookie = boss) {
+/**
+ * Product managers that tests take turns with when adding products: the admin limit (120 actions a minute per person)
+ * is real and stays, so the suite spreads its many product uploads over several accounts instead of one.
+ */
+const adders: string[] = [];
+let nextAdder = 0;
+async function adder() {
+  if (adders.length < 6) adders.push(await staff(`09117771${String(adders.length).padStart(2, '0')}`, ['product']));
+  return adders[nextAdder++ % adders.length]!;
+}
+async function add(over: Record<string, string> = {}, cookie?: string) {
+  cookie ??= await adder();
   const r = await post('/owner/items/new', { cookie, multipart: true, body: { ...draft, ...over, photos: await blob() } });
   assert.equal(r.loc, '/owner/items?ok=changed', r.text.slice(0, 500));
   return (await row('SELECT * FROM items ORDER BY id DESC LIMIT 1')) as { id: number; pid: string; title: string };
